@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>版色チェンジ — 操作マニュアル</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#ffffff; --strip:#fafaf9; --panel:#ffffff; --panel2:#f4f4f2; --line:#e7e4dd;
+  --ink:#26211a; --ink-dim:#6b6357; --ink-faint:#a39a8c;
+  --acc:#e2601a; --acc-bg:#fff0e6;
+  --warn:#c8362a; --warn-bg:#fbeceb; --err:#c8362a; --err-bg:#f9e8e6;
+  --mono:'JetBrains Mono',ui-monospace,monospace;
+  --ui:'Zen Kaku Gothic New',system-ui,sans-serif;
+}
+[data-theme="dark"]{
+  --bg:#14110e; --strip:#1a160f; --panel:#1d1915; --panel2:#27211a; --line:#3a3227;
+  --ink:#ece5d8; --ink-dim:#a39682; --ink-faint:#7a6f5e;
+  --acc:#ff8a4c; --acc-bg:#3a2416;
+  --warn:#ff6a5c; --warn-bg:#3a1d18; --err:#e5604f; --err-bg:#3a1d18;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--ui);font-size:14px;line-height:1.85;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:680px;margin:0 auto;padding:22px 24px 56px}
+
+.hd{display:flex;align-items:center;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:22px}
+.hd .mk{width:34px;height:34px;border-radius:9px;background:var(--acc);flex:0 0 auto;
+  display:flex;align-items:center;justify-content:center}
+.hd h1{margin:0;font-size:17px;font-weight:700;letter-spacing:.02em}
+.hd .sub{font-size:11.5px;color:var(--ink-faint);font-family:var(--mono)}
+.hd .sp{flex:1}
+.openbtn{display:inline-flex;align-items:center;gap:6px;font-family:var(--ui);font-size:12.5px;font-weight:700;
+  padding:7px 13px;border-radius:8px;border:1px solid var(--acc);background:var(--acc);color:#fff;
+  cursor:pointer;white-space:nowrap}
+[data-theme="dark"] .openbtn{color:#1a0f08}
+.openbtn:hover{filter:brightness(1.08)}
+.openbtn svg{width:14px;height:14px}
+
+h2{font-size:13px;font-weight:700;color:var(--acc);letter-spacing:.04em;margin:30px 0 8px;
+  padding-bottom:5px;border-bottom:1px solid var(--line)}
+h2:first-of-type{margin-top:0}
+h3{font-size:13.5px;font-weight:700;margin:18px 0 4px}
+p{margin:6px 0;color:var(--ink-dim)}
+ul,ol{margin:6px 0;padding-left:1.35em;color:var(--ink-dim)}
+li{margin:4px 0}
+b{color:var(--ink)}
+code,.mono{font-family:var(--mono);font-size:12.5px;background:var(--panel2);padding:1px 5px;border-radius:4px}
+table{border-collapse:collapse;width:100%;margin:10px 0;font-size:13px}
+th,td{border:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top;color:var(--ink-dim)}
+th{background:var(--panel2);color:var(--ink);font-weight:700;white-space:nowrap;width:11em}
+.box{border:1px solid var(--line);background:var(--panel2);border-radius:11px;padding:12px 15px;margin:12px 0}
+.box.warn{border-color:var(--warn);background:var(--warn-bg)}
+.box.acc{border-color:var(--acc);background:var(--acc-bg)}
+.box .bt{font-weight:700;color:var(--ink);display:block;margin-bottom:3px}
+.steps{list-style:none;padding:0;margin:10px 0;counter-reset:st}
+.steps li{counter-increment:st;position:relative;padding:8px 0 8px 38px;border-bottom:1px solid var(--line)}
+.steps li:last-child{border-bottom:none}
+.steps li::before{content:counter(st);position:absolute;left:0;top:9px;width:24px;height:24px;border-radius:50%;
+  background:var(--acc);color:#fff;font-family:var(--mono);font-size:12px;font-weight:600;
+  display:flex;align-items:center;justify-content:center}
+[data-theme="dark"] .steps li::before{color:#1a0f08}
+.foot{margin-top:36px;padding-top:12px;border-top:1px solid var(--line);
+  font-size:11px;color:var(--ink-faint);display:flex;align-items:center}
+.foot .sp{flex:1}
+.chips{display:inline-flex;gap:3px;vertical-align:middle}.chips i{font-style:normal;font-family:var(--mono);font-size:10px;color:#fff;border-radius:3px;padding:0 5px;line-height:16px}
+.k{background:#231815}.c{background:#00a0e9}.m{background:#e4007f}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="hd">
+    <div class="mk">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#fff" stroke-width="1.8"><circle cx="9" cy="12" r="6.5"/><circle cx="15" cy="12" r="6.5" fill="#fff" fill-opacity=".3"/></svg>
+    </div>
+    <div>
+      <h1>版色チェンジ</h1>
+      <div class="sub">hanshoku-change.html　·　local · no-upload</div>
+    </div>
+    <div class="sp"></div>
+    <button class="openbtn" id="btnOpenTool" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7"/><path d="M21 3l-9 9"/><path d="M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg>
+      ツールを開く
+    </button>
+  </div>
+
+  <h2>このツールでできること</h2>
+  <p>PDFの中で使われている色（レジストレーション・特色・CMYKの混色）を一覧にして、<b>別の版や特色にまとめて置き換え</b>ます。</p>
+  <ul>
+    <li><b>レジストレーションの文字・罫線を K版に直す</b> … PitStop を使わずに、入稿データの不備をその場で直せます。トンボはレジストのまま残します。</li>
+    <li><b>特色 ⇔ K版・特色の置き換え</b> … K版で作ったデータを、校正用・書影などの納品用に特色へ。網%はそのまま引き継ぎます。</li>
+    <li><b>変な混色の一括整理</b> … 1色・2色ものに紛れ込んだ混色を、まとめて K版などに置き換えます。</li>
+  </ul>
+
+  <h2>基本の流れ</h2>
+  <ol class="steps">
+    <li>PDFを画面中央にドロップします（複数可。同じ仕事で分かれたファイルはタブで並びます）。</li>
+    <li>右の「BEFORE・元の色」に、使われている色が並びます。色ごとに<b>置き換え先</b>を選びます。<br>レジストがあるときは、いちばん上の「<b>K版1色にする</b>」を押すだけです。</li>
+    <li>まとめて変えたいときは「<b>複数の色をまとめて置き換える</b>」。最初から全部の色にチェックが入っているので、置き換え先を選んで実行します。</li>
+    <li>「AFTER・変換後の色」で、置き換え後に残る色を確認します（例：BEFORE 6 → AFTER 1）。</li>
+    <li>右上の「<b>置き換えて保存</b>」で、<code>元の名前_版色変更.pdf</code> を書き出します。</li>
+  </ol>
+
+  <div class="box acc">
+    <span class="bt">K版で作って、必要なときだけ特色に</span>
+    元データは K版（または特色1色）で作って保存しておき、校正用・書影などの納品データが必要なときだけ、このツールで特色に置き換えて書き出せます。そのつど元データの色を作り替える必要はありません。
+  </div>
+
+  <h2>置き換えのルール（自動で判別）</h2>
+  <p>置き換え方法はツールが色ごとに自動で選びます。使う人が判断する必要はありません。</p>
+  <table>
+    <tr><th>特色・レジスト<br>1つの版だけの色</th><td><b>網%そのまま</b>。例：DIC 140s 40% → K40、M100 → K100</td></tr>
+    <tr><th>CMYKの混色</th><td><b>Dot Gain 15% で換算</b>。社内の Acrobat「色を置換」と同じ濃度です。例：C100 M30 Y100 K40 → K84.3</td></tr>
+    <tr><th>特色・1色の画像</th><td><b>網%そのまま</b>。ピクセルには触らないので画質は変わりません（JPEGもそのまま）。</td></tr>
+    <tr><th>1色の濃淡のカラー画像</th><td>CMYKに変換された特色の画像（擬似特色）。<b>いちばん濃い色をベタ（100%）</b>として網%に置き換えます。</td></tr>
+    <tr><th>K100系・Blackの版</th><td>K版にしても元と同じなので<b>触りません</b>（「そのまま」になります）。</td></tr>
+  </table>
+
+  <h2>置き換え先の種類</h2>
+  <table>
+    <tr><th>K版1色<br>C版／M版／Y版1色</th><td>指定の版1つに置き換えます。</td></tr>
+    <tr><th>特色にする…</th><td>特色名を入れます。番号だけ（例：<code>156</code>）入れて Enter で、候補のいちばん上（DIC 156s）に確定します。カラーブックを登録しておくと見本色も自動で入ります。</td></tr>
+    <tr><th>CMYKを指定…</th><td>好きなCMYK値に置き換えます。網%に比例して薄くなります。</td></tr>
+  </table>
+
+  <h2>色玉を入れる（特色の提案用）</h2>
+  <p>置き換え先に「特色にする…」を選ぶと出る「<b>色玉と色名をトンボの外に入れる</b>」にチェックを入れると、変換後に使われている色（特色・版）の<b>色玉と色名</b>を、ページ上端の空いている所（トンボの外）に入れて保存します。上端に空きがなければ下端に入れます。</p>
+  <ul>
+    <li>同じデータから特色を何パターンか作るときに、どの特色で作ったかがPDFを見ただけで分かります。</li>
+    <li>色玉はその特色・版そのもので描くので、出力プレビューでも正しい版に出ます。色名は線で描くので、フォントは埋め込みません（PDF/X を崩しません）。</li>
+    <li>色名は英数字で入ります（DIC は番号の後ろの s・* を省いて「DIC 171」のように入ります）。日本語の特色名は「?」になります。</li>
+    <li>入る位置はプレビューの「変換後」で確認できます。上下の端に空きがないページは、注意が出ます。</li>
+  </ul>
+
+  <h2>場所の確認</h2>
+  <ul>
+    <li>各色の「<b>場所を見る ▶</b>」で、その色の場所へ移動して光ります。押すたびに次の場所へ進みます。</li>
+    <li>右下の「⏮ 最初／◀ 前／次 ▶／最後 ⏭」でも回れます（N／P キーでも可）。選んだ場所の<b>変換前 → 変換後の値と版</b>が大きく出ます。</li>
+    <li>プレビューに<b>カーソルをかざすだけ</b>で、その場所の今の色（例：C100 M30 Y100 K40 → K84.3）が吹き出しで出ます。</li>
+    <li>表示は「比較（マウスで境目が動くスワイプ）／変換前／変換後」を切り替えられます。拡大縮小はホイール、移動はドラッグです。</li>
+  </ul>
+
+  <h2>注意が出る場所</h2>
+  <div class="box warn">
+    <span class="bt">⚠ 注意（赤い点線の枠）</span>
+    ノセ（オーバープリント）で重なった色が置き換えで同じ版になる所（例：特色の地にK文字ノセ → 地をK版にすると文字が埋もれる）や、乗算・不透明度・透明マスクがかかった所です。保存前に確認が出るので、Acrobat の出力プレビューで確かめてから保存してください。
+  </div>
+  <table>
+    <tr><th>変換できないもの</th><td>カラー画像（CMYK・RGB）や RGB の色など。元の色のまま残ります。AFTER の数字の下に「＋変換できない」と出ます。<b>Acrobat の色の置換で変換してください。</b></td></tr>
+    <tr><th>トンボ</th><td>仕上がり（TrimBox）の外のレジストは残します。TrimBox がないPDF（アートボード内にトンボを描いたもの）では、トンボも置き換わる旨の注意が出ます。</td></tr>
+  </table>
+
+  <h2>詳細設定</h2>
+  <table>
+    <tr><th>トンボ</th><td>仕上がりの外側のレジストを残すかどうか（標準：残す）。</td></tr>
+    <tr><th>色のまとめ方</th><td>C100 と C50 のように濃度違いの同じ色を1行にまとめるかどうか。</td></tr>
+    <tr><th>ドットゲイン換算</th><td>標準で Dot Gain 15% が入っています。20% などを使うときは「較正チャートを書き出す → Acrobat で変換 → 読み込む」で追加できます。</td></tr>
+    <tr><th>カラーブック</th><td>Illustrator の DIC・TOYO などのカラーブック（.acb）を登録すると、特色名の候補と見本色が使えます。初回は登録画面が出ます（PANTONE は Illustrator 2023 のフォルダにあります）。</td></tr>
+  </table>
+
+  <h2>品質について</h2>
+  <ul>
+    <li>画像の解像度・画質、文字・線の位置や形は変わりません（変えるのは色の指定だけです）。</li>
+    <li>元のPDFはそのまま残し、変更分を末尾に追記した別ファイルを保存します。PDF/X-4 の情報もそのまま引き継ぎます。</li>
+    <li>画像の色指定を変えた場合は、その画像のデータを末尾に書き直すため、ファイルが写真の分だけ大きくなります。</li>
+    <li>最初のうちは、Acrobat の出力プレビューとプリフライトでの確認、RIP でのテスト出力をおすすめします。</li>
+  </ul>
+
+  <h2>うまくいかないとき</h2>
+  <ul>
+    <li><b>「権限パスワードで保護されています」</b> … KENPAN の「権限ロック解除」で解除してから入れてください。</li>
+    <li><b>特色名を入れたら黒っぽくなった</b> … カラーブックにない名前です。候補から選ぶか、見本色（CMYK）を入れてください。</li>
+    <li><b>表示が古いまま</b> … ページを再読み込み（⌘+Shift+R ／ Ctrl+F5）してください。</li>
+    <li>結果がおかしいときは、右上の「フィードバック」から送ってください（表示中のページ画像と色の一覧が添付されます）。</li>
+  </ul>
+
+  <div class="box acc">
+    <span class="bt">安全性について</span>
+    処理はすべてブラウザ内で完結し、PDFの送信・保存は一切ありません。フィードバックを送ったときだけ、表示中のページ画像と設定が送信されます。
+  </div>
+
+  <div class="foot">
+    <span>検版ハブ — 編集ツール</span><span class="sp"></span><span>© FUJIWARA PRINTING.inc</span>
+  </div>
+</div>
+
+<script>
+(function(){
+  var t = 'light';
+  try{ t = localStorage.getItem('kenpan-hub-theme') || 'light'; }catch(e){}
+  document.documentElement.setAttribute('data-theme', t);
+})();
+document.getElementById('btnOpenTool').onclick = function(){
+  if(window.parent && window.parent !== window){
+    try{
+      window.parent.postMessage({ kenpan:'openTool', url:'edit/hanshoku-change.html' }, location.origin);
+      return;
+    }catch(e){}
+  }
+  window.open('../edit/hanshoku-change.html', '_blank', 'noopener');
+};
+</script>
+</body>
+</html>
