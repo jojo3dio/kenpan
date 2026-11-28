@@ -9,6 +9,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
   /* 基調色：苔（モス）#4d7c0f */
   :root{
@@ -63,6 +64,9 @@
   button.btn.icon{font-family:var(--mono);min-width:32px}
   button.btn.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700;padding:7px 14px}
   button.btn.primary:hover{filter:brightness(1.07)}
+  #saveAll.pulse{border-color:var(--acc);color:var(--acc-text);font-weight:700;animation:savepulse 1.6s ease-in-out infinite}
+  @keyframes savepulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 55%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--acc) 0%,transparent);background:var(--acc-soft)}}
+  @media (prefers-reduced-motion:reduce){#saveAll.pulse{animation:none;background:var(--acc-soft)}}
   .modes{display:flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
   .modes button{background:transparent;border:0;border-right:1px solid var(--line);color:var(--ink-dim);font-size:12px;padding:6px 11px;cursor:pointer}
   .modes button:last-child{border-right:0}
@@ -387,7 +391,7 @@
 <header>
   <div class="brand">
     <svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="12" r="6.5" fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width="1.6"/></svg>
-    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.34　·　local · no-upload</span></span>
+    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.35　·　local · no-upload</span></span>
   </div>
   <div class="sp"></div>
   <div class="headrow">
@@ -1733,7 +1737,15 @@ function renderTabs() {
     return `<div class="jtab${i === S.active ? ' active' : ''}" data-i="${i}" title="${esc(t.name)}"><span class="jn">${esc(t.name)}</span><span class="jb${n ? ' on' : ''}">${t.res ? n : '…'}</span><button class="jx" type="button" data-x="${i}" title="閉じる">×</button></div>`;
   }).join('');
   $('tabs').querySelectorAll('.jtab').forEach(el => el.onclick = e => { if (e.target.dataset.x !== undefined) { closeTab(+e.target.dataset.x); return; } activate(+el.dataset.i); });
-  $('saveAll').hidden = S.tabs.length < 2;
+  updateSaveAll();
+}
+// 「すべて保存」：件数表示と、未保存のタブがあるあいだの点滅
+function updateSaveAll() {
+  const b = $('saveAll'); if (!b) return;
+  b.hidden = S.tabs.length < 2;
+  b.textContent = `すべて保存（${S.tabs.length}）`;
+  b.title = `開いている ${S.tabs.length} ファイルをまとめて保存します` + (window.showDirectoryPicker ? '（保存先のフォルダを選びます）' : '（ZIPにまとめます）');
+  b.classList.toggle('pulse', S.tabs.length > 1 && S.tabs.some(t => t.dirty || (t.res && t.res.output && !t.saved)));
 }
 async function activate(i) {
   S.active = i; selRegion = null;
@@ -2180,6 +2192,7 @@ function bindLibGuide(root) {
   root.querySelectorAll('.lgoff').forEach(b => b.onclick = () => { try { localStorage.setItem('kenpan-hanshoku-libhint', 'off'); } catch (e) {} renderInks(); renderBulk(); });
 }
 function renderSum() {
+  updateSaveAll();
   const t = T(), el = $('sumbar'); if (!t) { el.hidden = true; $('saveBtn').textContent = '置き換えて保存'; return; }
   let n = 0; const inks = new Set();
   for (const [k, regs] of t.regions) for (const r of regs) if (statusOf(r) === 'conv') { n++; inks.add(k); }
@@ -2590,25 +2603,62 @@ $('optFamily').onchange = async e => {
 };
 
 /* ---- save ---- */
-function download(t) {
-  const name = t.name.replace(/\.pdf$/i, '') + '_版色変更.pdf';
-  const url = URL.createObjectURL(new Blob([t.res.output], { type: 'application/pdf' }));
+const outName = t => t.name.replace(/\.pdf$/i, '') + '_版色変更.pdf';
+function downloadBytes(bytes, name, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: type || 'application/pdf' }));
   const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 8000);
-  return name;
 }
+function download(t) { const name = outName(t); downloadBytes(t.res.output, name); return name; }
 function warnConfirm(tabs) {
   let n = 0; for (const t of tabs) for (const regs of t.regions.values()) for (const r of regs) if (isWarn(r)) n++;
   return !n || confirm(`ノセ（オーバープリント）や透明効果の影響で、置き換えると見た目が変わる可能性がある場所が ${n} カ所あります。\n\n確認が済んでいれば「OK」で保存します。`);
 }
-$('saveBtn').onclick = () => { const t = T(); if (t && t.res && t.res.output && warnConfirm([t])) { download(t); t.saved = true; renderSum(); flash('保存しました'); } };
+$('saveBtn').onclick = () => { const t = T(); if (t && t.res && t.res.output && warnConfirm([t])) { download(t); t.saved = true; renderSum(); renderTabs(); flash('保存しました'); } };
+// すべてのタブを保存。ブラウザは連続ダウンロードを止めることがある（Safari は2つ目以降を通さない）ので、
+// Chrome/Edge は保存先フォルダを選んで一括書き込み、それ以外は ZIP 1つにまとめて保存する。
 $('saveAll').onclick = async () => {
+  let dir = null;
+  if (window.showDirectoryPicker) {
+    try { dir = await window.showDirectoryPicker({ id: 'kenpan-hanshoku', mode: 'readwrite' }); }
+    catch (e) { if (e && e.name === 'AbortError') return; dir = null; }
+  }
   for (const t of S.tabs) if (t.dirty) await recompute(t);
   if (!warnConfirm(S.tabs)) return;
-  let n = 0;
-  for (const t of S.tabs) { if (t.dirty) await recompute(t); if (t.res && t.res.output) { download(t); t.saved = true; n++; await new Promise(r => setTimeout(r, 500)); } }
-  renderTabs(); renderSum(); flash(n ? `${n} ファイルを保存しました` : '置き換える箇所のあるファイルはありません');
+  const outs = S.tabs.filter(t => t.res && t.res.output);
+  let how = '';
+  try {
+    if (!outs.length) {}
+    else if (outs.length === 1) download(outs[0]);
+    else if (dir) {
+      progress('フォルダに保存しています…');
+      for (const t of outs) {
+        const name = await freeName(dir, outName(t));
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable(); await w.write(t.res.output); await w.close();
+      }
+      how = '（選んだフォルダに保存）';
+    } else if (typeof JSZip !== 'undefined') {
+      progress('ZIPにまとめています…');
+      const zip = new JSZip(), used = new Set();
+      for (const t of outs) { const base = outName(t); let n = base, k = 2; while (used.has(n)) n = base.replace(/\.pdf$/i, `(${k++}).pdf`); used.add(n); zip.file(n, t.res.output); }
+      const d = new Date(), pad = v => String(v).padStart(2, '0');
+      const bytes = await zip.generateAsync({ type: 'uint8array' });
+      downloadBytes(bytes, `版色変更_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}.zip`, 'application/zip');
+      how = '（ZIPにまとめて保存）';
+    } else {
+      for (const t of outs) { download(t); await new Promise(r => setTimeout(r, 600)); }
+    }
+  } catch (e) { console.error(e); progress(); alert('保存できませんでした：' + e.message); return; }
+  progress();
+  outs.forEach(t => t.saved = true);
+  renderTabs(); renderSum();
+  flash(outs.length ? `${outs.length} ファイルを保存しました${how}` : '置き換える箇所のあるファイルはありません');
 };
+async function freeName(dir, name) {   // 同名ファイルがあれば (2)(3)… を付ける（上書きしない）
+  let n = name, k = 2;
+  for (;;) { try { await dir.getFileHandle(n); n = name.replace(/\.pdf$/i, `(${k++}).pdf`); } catch (e) { return n; } }
+}
 function flash(msg) { const b = $('saveBtn'), o = b.textContent; b.textContent = msg; setTimeout(() => b.textContent = o, 1800); }
 
 /* ---- feedback（他ツールと同方式） ---- */
