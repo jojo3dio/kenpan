@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>仕上がり線 — 操作マニュアル</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --accent:#16a34a;
+  --bg:#ffffff; --strip:#fafaf9; --panel:#ffffff; --panel2:#f6f5f2; --line:#e7e4dd;
+  --ink:#26211a; --ink-dim:#5f584d; --ink-faint:#a39a8c;
+  --amber:#b9791a; --glow:var(--accent);
+  --mono:'JetBrains Mono',ui-monospace,monospace; --ui:'Zen Kaku Gothic New',system-ui,sans-serif;
+  --shadow:0 1px 2px rgba(40,32,20,.06),0 10px 30px rgba(40,32,20,.05);
+}
+[data-theme="dark"]{
+  --bg:#14110e; --strip:#1a160f; --panel:#1d1915; --panel2:#27211a; --line:#3a3227;
+  --ink:#ece5d8; --ink-dim:#b3a690; --ink-faint:#7a6f5e; --amber:#e8a33d;
+  --glow:color-mix(in srgb, var(--accent) 70%, white);
+  --shadow:0 1px 3px rgba(0,0,0,.4),0 12px 32px rgba(0,0,0,.32);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--ui);
+  -webkit-font-smoothing:antialiased;line-height:1.8}
+a{color:color-mix(in srgb,var(--glow) 80%, var(--ink))}
+
+.top{display:flex;align-items:center;gap:14px;padding:16px 24px;background:var(--strip);
+  border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;backdrop-filter:saturate(1.1)}
+.back{font-size:13px;text-decoration:none;color:var(--ink-dim);border:1px solid var(--line);
+  background:var(--panel);border-radius:9px;padding:7px 12px;transition:.15s;white-space:nowrap}
+.back:hover{border-color:var(--glow);color:var(--glow)}
+.top .nm{font-size:14px;font-weight:700}
+.sp{flex:1}
+.tbtn{font-family:var(--ui);font-size:13px;cursor:pointer;border:1px solid var(--line);
+  background:var(--panel);color:var(--ink);border-radius:9px;padding:7px 12px}
+
+.wrap{max-width:700px;margin:0 auto;padding:24px 18px 60px}
+
+.hero{display:flex;gap:20px;align-items:flex-start;
+  background:color-mix(in srgb, var(--accent) 5%, var(--panel));
+  border:1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-radius:20px;padding:26px;box-shadow:var(--shadow);margin-bottom:34px}
+[data-theme="dark"] .hero{background:color-mix(in srgb, var(--accent) 16%, var(--panel));
+  border-color:color-mix(in srgb, var(--accent) 40%, var(--line))}
+.hero .ic{width:68px;height:68px;border-radius:18px;flex:0 0 auto;color:var(--glow);
+  background:color-mix(in srgb, var(--glow) 14%, var(--panel));
+  border:1px solid color-mix(in srgb, var(--glow) 26%, transparent);
+  display:flex;align-items:center;justify-content:center}
+.hero .ic svg{width:36px;height:36px}
+.hero h1{margin:0 0 6px;font-size:24px;line-height:1.3}
+.hero p{margin:0 0 16px;color:var(--ink-dim);font-size:14px}
+.hero .open{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:700;
+  text-decoration:none;background:var(--glow);color:#fff;border-radius:11px;padding:11px 18px;
+  box-shadow:0 8px 20px color-mix(in srgb, var(--glow) 28%, transparent);transition:.15s}
+.hero .open:hover{filter:brightness(1.07);transform:translateY(-1px)}
+
+h2{font-size:17px;margin:36px 0 14px;padding-left:12px;
+  border-left:4px solid var(--glow);line-height:1.4}
+p{font-size:14px;color:var(--ink)}
+.lead{color:var(--ink-dim)}
+
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:0}
+ol.steps>li{position:relative;padding:14px 16px 14px 52px;margin-bottom:10px;
+  background:var(--panel);border:1px solid var(--line);border-radius:12px;font-size:14px}
+ol.steps>li::before{counter-increment:s;content:counter(s);position:absolute;left:14px;top:13px;
+  width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:13px;font-weight:600;color:#fff;background:var(--glow)}
+ol.steps>li b{color:var(--ink)}
+
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:6px 0}
+.cards .c{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.cards .c .t{font-weight:700;font-size:13.5px;margin-bottom:4px}
+.cards .c .d{font-size:13px;color:var(--ink-dim)}
+.tag{display:inline-block;font-family:var(--mono);font-size:12px;padding:1px 7px;border-radius:6px;
+  background:color-mix(in srgb,var(--glow) 14%, var(--panel));color:var(--glow);
+  border:1px solid color-mix(in srgb,var(--glow) 26%, transparent)}
+
+.faq{margin:0}
+.faq dt{font-weight:700;font-size:14px;margin-top:16px}
+.faq dd{margin:5px 0 0;font-size:13.5px;color:var(--ink-dim)}
+
+.note{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--glow);
+  border-radius:12px;padding:14px 16px;font-size:13px;color:var(--ink-dim);margin:18px 0}
+.note b{color:var(--ink)}
+ul.plain{font-size:14px;color:var(--ink);padding-left:20px}
+ul.plain li{margin:5px 0}
+.foot{margin-top:48px;padding-top:18px;border-top:1px solid var(--line);
+  font-size:12px;color:var(--ink-faint)}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <a class="back" href="../index.html">← ハブに戻る</a>
+  <span class="nm">仕上がり線</span><span style="color:var(--ink-faint);font-size:13px">操作マニュアル</span>
+  <span class="sp"></span>
+  <button class="tbtn" id="themeBtn" title="表示切替">◑</button>
+</div>
+<div class="wrap">
+  <div class="hero">
+    <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12"/><path d="M6 1.5v3M1.5 6h3M18 1.5v3M22.5 6h-3M6 22.5v-3M1.5 18h3M18 22.5v-3M22.5 18h-3" stroke-linecap="round"/></svg></div>
+    <div>
+      <h1>仕上がり線</h1>
+      <p>PDFの仕上がり位置に罫線（標準はK100）を追加します。単ページ・見開きに対応し、見開きはノドにも線を引けます。</p>
+      <a class="open" href="../edit/trim-line.html" target="_blank" rel="noopener">ツールを開く（別タブ）→</a>
+    </div>
+  </div>
+
+  <h2>このツールでできること</h2>
+  <p class='lead'>PDFの <b>TrimBox</b>（InDesign等で書き出したPDF）、TrimBoxがなければ<b>四隅のトンボ</b>（Illustratorのトンボ付きデータ）から仕上がり位置を読み取り、そこに罫線を追加したPDFを保存します。元のページ内容には手を触れず線だけを重ねるので、レイヤー・透明効果はそのまま残ります。本ツールで入れた線は、あとから<b>線だけ</b>を取り除くこともできます。PDFは外部に送信されません。</p>
+
+  <ol class="steps">
+    <li><b>PDFを読み込む。</b>プレビュー枠に PDF をドラッグ＆ドロップするか、「PDFを選ぶ」から開きます。<b>複数ファイルをまとめて</b>入れられ、ファイルごとにタブが並びます。あとから追加するときもドロップか <span class='tag'>＋ 追加</span> で。</li>
+    <li><b>予定線を確認する。</b>追加される予定の線が、プレビュー上に<b>実際の色・太さ</b>で表示されます。右上の「仕上がり」ウインドウで、仕上がりサイズや単ページ／見開きの判定、TrimBoxかトンボかを確認します。</li>
+    <li><b>ページを送る。</b>上部の <span class='tag'>« ‹ ページ番号 › »</span>、またはキーボードの ← → で移動します。</li>
+    <li><b>ズーム・パンで確認。</b>マウスホイールでカーソル位置を基準にズーム、ドラッグでプレビューをパン移動できます。下の <span class='tag'>↖ ↗ ↙ ↘</span>（角を拡大）を押すと、仕上がりの角が大きく表示されるので、線とトンボが合っているかを確認できます。</li>
+    <li><b>線の色・線幅を選ぶ。</b>上部の「線」で色（標準 K100）と線幅（標準 0.08mm）を選びます。開いている全ファイルに共通です。</li>
+    <li><b>保存する。</b><span class='tag'>線を追加して保存</span> で表示中のファイルを保存します。タブが2つ以上あるときは <span class='tag'>すべて保存（n）</span> で全ファイルをまとめて保存できます（未保存のファイルがあるあいだは点滅します）。保存名は <span class='tag'>元の名前_仕上がり線.pdf</span> で、元のPDFは変わりません。</li>
+  </ol>
+
+  <div class='note'><b>本番印刷（下版）には、線を入れる前の元のPDFを使ってください。</b>線入りのPDFは確認・お客様提出用です。</div>
+
+  <h2>画面の見かた</h2>
+  <div class="cards">
+    <div class="c"><div class="t">予定線（プレビュー上）</div><div class="d">追加される線です。選んだ色・線幅のとおりに表示されます。下の「仕上がり線を表示」で表示／非表示を切り替えられます。</div></div>
+    <div class="c"><div class="t">「仕上がり」ウインドウ</div><div class="d">表示中ページの判定・サイズ・位置の取り方と、ファイル全体の単ページ／見開き／未検出の件数、仕上がりサイズの一覧、注意点。見出しをドラッグで移動、「－」でたためます。</div></div>
+    <div class="c"><div class="t">次の未検出へ ▶</div><div class="d">仕上がり位置が見つからないページがあるときだけ「仕上がり」ウインドウに出ます。押すと該当ページへ移動します。</div></div>
+    <div class="c"><div class="t">ファイルタブ</div><div class="d">ファイルごとの状態を表示します。<span class='tag'>12p</span> 準備OK／<span class='tag'>未検出 n</span>／<span class='tag'>要確認</span>／<span class='tag'>線あり</span>／<span class='tag'>保存済</span>。</div></div>
+    <div class="c"><div class="t">保存ボタン</div><div class="d">「線を追加して保存」は表示中のファイルのみ。「すべて保存（n）」は開いている全ファイル。線入りのPDFを開くと、赤い「線を取り除いて保存」に変わります。</div></div>
+  </div>
+
+  <h2>線の色</h2>
+  <div class="cards">
+    <div class="c"><div class="t">K100（標準）</div><div class="d">ふだんはこれを使います。</div></div>
+    <div class="c"><div class="t">白抜き</div><div class="d">黒地・濃い地で K100 が見えないときに。白い紙の上では見えません（ノックアウト）。</div></div>
+    <div class="c"><div class="t">C100／M100／Y100／M100＋Y100</div><div class="d">線を目立たせたいときに。</div></div>
+    <div class="c"><div class="t">CMYKを指定…</div><div class="d">C・M・Y・K を％で自由に指定します。</div></div>
+    <div class="c"><div class="t">特色</div><div class="d">開いたPDFで使われている特色が、選択肢に自動で並びます。特色だけでできたデータで、その色の版に線を入れたいときに。その特色がないファイルは保存できません。</div></div>
+  </div>
+
+  <h2>詳細設定の項目</h2>
+  <p class='lead'>ふだんは開く必要はありません。上部の「詳細設定 ▸」で開き、<b>表示中のファイルだけ</b>に効きます。</p>
+  <div class="cards">
+    <div class="c"><div class="t">単ページの仕上がり幅 (mm)</div><div class="d">仕上がり幅がこの約2倍（±1mm）のページを見開きとします。開いたときに、いちばん小さい仕上がり幅が自動で入ります。</div></div>
+    <div class="c"><div class="t">ノド（中央）にも線を引く</div><div class="d">見開きの中央に縦線を引きます。外すと外周だけになります。</div></div>
+    <div class="c"><div class="t">対象ページ</div><div class="d">線を入れるページの範囲。範囲外のページはそのまま保存されます。</div></div>
+    <div class="c"><div class="t">位置の取得</div><div class="d">「自動（TrimBox → トンボ検出）」が標準。「自動＋見つからないページだけ手動」「すべて手動」では、幅・高さ（mm）と用紙左下からの距離で指定します。距離が空欄なら用紙の中央に置きます。</div></div>
+  </div>
+
+  <h2>すべて保存のしくみ</h2>
+  <div class="cards">
+    <div class="c"><div class="t">Safari</div><div class="d">全ファイルを ZIP 1つにまとめてダウンロードします（<span class='tag'>仕上がり線_日付_時刻.zip</span>）。</div></div>
+    <div class="c"><div class="t">Chrome／Edge</div><div class="d">最初に保存先フォルダを選び、そこへ全ファイルを保存します。同じ名前があれば (2) を付け、上書きしません。</div></div>
+  </div>
+
+  <div class='note'><b>安全のしくみ：</b>保存の前に、元のページ内容が<b>1バイトも変わっていないか</b>、ページ設定・フォントや画像などのリソース・レイヤー定義が変わっていないかを自動で照合します。問題があれば保存前に知らせます。また、本ツールの線がすでに入っているPDFには、二重に線を追加できません。</div>
+
+  <h2>線の入ったPDFを開いたとき</h2>
+  <p>本ツールで線を入れたPDFを開くと、タブに <span class='tag'>線あり</span> が出て、保存ボタンが「線を取り除いて保存」に変わります。押すと<b>本ツールで入れた線だけ</b>を外したPDF（<span class='tag'>元の名前_線除去.pdf</span>）を保存します。デザインの罫線など、ほかの内容は消えません。</p>
+  <div class='note'><b>ヒント：</b>通常は線を入れる前の元PDFが残っているので、そちらを使ってください。取り除き機能は元PDFが見つからないときの保険です。以前 Acrobat のスクリプト（TrimLine.js）で引いた線は取り除けません。</div>
+
+  <h2>うまくいかないとき</h2>
+  <dl class="faq">
+    <dt>「未検出」のページがある</dt>
+    <dd>TrimBoxもトンボも見つからないページです。「次の未検出へ ▶」で該当ページを確認し、詳細設定の「位置の取得」を「自動＋見つからないページだけ手動」にして、幅・高さを入れてください。</dd>
+    <dt>見開きなのに「単ページ」になる（または逆）</dt>
+    <dd>詳細設定の「単ページの仕上がり幅」を確認してください。見開きのページしかないファイルでは、正しい単ページ幅を入れ直します。</dd>
+    <dt>線の位置がずれている気がする</dt>
+    <dd>「仕上がり」ウインドウで位置の取り方（TrimBox／トンボから検出）を確認し、角を拡大してトンボと比べてください。トンボの形が特殊なデータでは手動指定が確実です。</dd>
+    <dt>Illustrator で「トリムマークを作成」したデータの場合は？</dt>
+    <dd>この場合 PDF の TrimBox はトンボを含むアートボードの外枠になっているため、ツールは TrimBox の内側にあるトンボを優先して仕上がり位置を求めます。「仕上がり」ウインドウに「内側のトンボから位置を求めました」と出るので、角を拡大して確認してください。</dd>
+    <dt>「暗号化されています」と出て開けない</dt>
+    <dd>セキュリティ設定のあるPDFです。先に「ロック解除」ツールで解除してから開いてください。</dd>
+    <dt>特色を選んだら「要確認」になった</dt>
+    <dd>そのファイルに選んだ特色が入っていません。別の色を選ぶか、そのファイルは個別に保存してください。</dd>
+    <dt>回転のかかったページは？</dt>
+    <dd>そのまま扱えます。見開きかどうかは、表示されている向きの幅で判定します。</dd>
+  </dl>
+
+  <div class="foot">検版ハブ｜仕上がり線 操作マニュアル。ツール本体・ハブと同じフォルダに置いてください。内容は随時更新できます。 ｜ © FUJIWARA PRINTING.inc</div>
+</div>
+<script>
+(function(){
+  var K='kenpan-hub-theme';
+  function set(t){document.documentElement.setAttribute('data-theme',t);try{localStorage.setItem(K,t);}catch(e){}}
+  set((function(){try{return localStorage.getItem(K)||'light';}catch(e){return 'light';}})());
+  document.getElementById('themeBtn').onclick=function(){
+    var d=document.documentElement.getAttribute('data-theme')==='dark';set(d?'light':'dark');
+  };
+})();
+</script>
+<script src="../assets/kenpan-nav.js"></script>
+</body>
+</html>

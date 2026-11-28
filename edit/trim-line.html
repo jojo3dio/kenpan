@@ -1,0 +1,1155 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>仕上がり線 — 仕上がり位置に罫線を追加</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  /* 基調色：グリーン #16a34a */
+  :root{
+    --bg:#f5f7f9; --panel:#ffffff; --panel2:#f0f3f6; --line:#dde3ea;
+    --ink:#1f2933; --ink-dim:#566270; --ink-faint:#94a0ad;
+    --acc:#16a34a; --acc-soft:#e6f6ec; --acc-ink:#ffffff; --acc-text:#11823b;
+    --red:#d23b2e; --ok:#2e7d46; --warn:#b07d14;
+    --stage:#e7ebf0; --shadow:0 1px 0 rgba(0,0,0,.14),0 10px 30px rgba(0,0,0,.16);
+    --mono:'JetBrains Mono',ui-monospace,monospace;
+    --ui:'Zen Kaku Gothic New',system-ui,sans-serif;
+  }
+  html[data-theme="dark"]{
+    --bg:#12151a; --panel:#1a1e24; --panel2:#222831; --line:#333b46;
+    --ink:#e6eaf0; --ink-dim:#a2acb8; --ink-faint:#6b7684;
+    --acc:#4ade80; --acc-soft:#16301f; --acc-ink:#08180e; --acc-text:#6ee79a;
+    --red:#ff6a5c; --ok:#7ec86b; --warn:#e0a23a;
+    --stage:#0e1115; --shadow:0 1px 0 rgba(0,0,0,.4),0 10px 34px rgba(0,0,0,.5);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0;font-family:var(--ui);color:var(--ink);background:var(--bg);overflow:hidden;-webkit-font-smoothing:antialiased;font-size:14px}
+  .app{display:flex;flex-direction:column;height:100vh}
+  button{font-family:var(--ui)}
+  :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  [hidden]{display:none!important}
+
+  /* ---------- header ---------- */
+  header{display:flex;align-items:center;gap:18px;padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel);flex:0 0 auto}
+  .brand{display:flex;align-items:center;gap:10px;white-space:nowrap}
+  .mk{width:26px;height:26px;color:var(--acc);flex:none}
+  .brandtxt{display:flex;flex-direction:column;gap:1px;line-height:1.15}
+  .brandtxt h1{font-size:16px;font-weight:700;letter-spacing:.02em;margin:0}
+  .brandtxt .ver{color:var(--ink-faint);font-family:var(--mono);font-size:10.5px;letter-spacing:.02em}
+  .sp{flex:1}
+  .headrow{display:flex;gap:8px;justify-content:flex-end}
+  .themebtn{flex:0 0 auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-dim);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 12px;cursor:pointer;transition:.12s;white-space:nowrap}
+  .themebtn:hover{border-color:var(--acc);color:var(--ink)}
+  .themebtn svg{width:16px;height:16px}
+
+  /* ---------- toolbar ---------- */
+  .setbar{position:relative;flex:0 0 auto;z-index:60}
+  .toolbar{display:flex;align-items:center;gap:9px;padding:8px 14px;flex-wrap:wrap;border-bottom:1px solid var(--line);background:var(--panel)}
+  .grp{display:flex;align-items:center;gap:6px}
+  .glabel{font-size:11px;color:var(--ink-faint);letter-spacing:.08em}
+  .tsep{width:1px;height:24px;background:var(--line)}
+  button.btn,select.sel{font-size:12px;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px 9px;cursor:pointer;transition:.12s}
+  button.btn:hover,select.sel:hover{border-color:var(--acc)}
+  button.btn:disabled{opacity:.4;cursor:not-allowed}
+  button.btn.icon{font-family:var(--mono);min-width:32px}
+  button.btn.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700;padding:7px 14px}
+  button.btn.primary:hover{filter:brightness(1.07)}
+  #saveAll.pulse{border-color:var(--acc);color:var(--acc-text);font-weight:700;animation:savepulse 1.6s ease-in-out infinite}
+  @keyframes savepulse{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 55%,transparent)}50%{box-shadow:0 0 0 6px color-mix(in srgb,var(--acc) 0%,transparent);background:var(--acc-soft)}}
+  @media (prefers-reduced-motion:reduce){#saveAll.pulse{animation:none;background:var(--acc-soft)}}
+  button.btn.primary.rm{background:var(--red);border-color:var(--red);color:#fff}
+  .pginput,.numin{width:46px;font-family:var(--mono);font-size:12px;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 6px;text-align:center}
+  .numin{width:56px;text-align:right}
+  .numin.s{width:44px}
+  .val{font-family:var(--mono);font-size:11px;color:var(--ink-dim);min-width:36px}
+  .unit{font-size:11px;color:var(--ink-faint)}
+  .swatch{width:14px;height:14px;border-radius:3px;border:1px solid var(--line);flex:none}
+  .tspacer{flex:1 1 auto;min-width:8px}
+  .settoggle{display:inline-flex;align-items:center;gap:6px;font-weight:600}
+  .settoggle svg{width:15px;height:15px;opacity:.85}
+  .settoggle .caret{font-size:10px;color:var(--ink-faint);transition:transform .15s}
+  .settoggle[aria-expanded="false"] .caret{transform:rotate(-90deg)}
+  .settings{position:absolute;left:0;right:0;top:100%;z-index:60;display:flex;flex-wrap:wrap;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--panel2);box-shadow:0 14px 30px rgba(0,0,0,.14);max-height:70vh;overflow:auto}
+  .settings.collapsed{display:none}
+  .toolsec{border:1px solid var(--line);border-radius:8px;padding:6px 10px 8px;background:var(--panel);display:flex;flex-direction:column;gap:5px;max-width:420px}
+  .secttl{font-size:10px;color:var(--acc-text);font-weight:700;letter-spacing:.06em}
+  .secbody{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
+  .secbody label{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .secbody input[type=checkbox]{accent-color:var(--acc)}
+  .secnote{font-size:10.5px;color:var(--ink-faint);line-height:1.5}
+  .setfile{font-size:11px;color:var(--ink-dim);width:100%;margin-bottom:-2px}
+  .setfile b{color:var(--ink)}
+
+  /* ---------- tabs ---------- */
+  .jobtabs{display:flex;align-items:center;flex-wrap:wrap;gap:5px;padding:6px 10px;border-bottom:1px solid var(--line);background:var(--panel);max-height:96px;overflow-y:auto;flex:0 0 auto}
+  .jtab{display:flex;align-items:center;gap:6px;padding:5px 6px 5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--ink-dim);font-size:12px;cursor:pointer;white-space:nowrap;max-width:260px;min-width:0}
+  .jtab:hover{color:var(--ink)}
+  .jtab.active{background:var(--bg);color:var(--ink);border-color:var(--acc);box-shadow:inset 0 2px 0 var(--acc)}
+  .jtab .jn{overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .jtab .jb{font-size:10.5px;padding:1px 7px;border-radius:9px;background:var(--line);color:var(--ink-dim);flex:none}
+  .jtab .jb.on{background:var(--acc);color:var(--acc-ink)}
+  .jtab .jb.ng{background:var(--red);color:#fff}
+  .jtab .jb.has{background:var(--warn);color:#fff}
+  .jtab .jx{border:none;background:none;color:var(--ink-faint);cursor:pointer;font-size:15px;line-height:1;padding:0 3px}
+  .jtab .jx:hover{color:var(--red)}
+  .jadd{padding:4px 10px;border:1px dashed var(--line);border-radius:6px;background:none;color:var(--ink-dim);font-size:12px;cursor:pointer}
+  .jadd:hover{border-color:var(--acc);color:var(--ink)}
+
+  /* ---------- body ---------- */
+  main{flex:1;display:flex;flex-direction:column;min-height:0}
+  .viewer{display:flex;flex-direction:column;min-height:0;min-width:0;flex:1}
+  .viewport{flex:1 1 auto;min-height:0;position:relative;overflow:hidden;background:var(--stage)}
+  .viewport.zoomed{cursor:grab} .viewport.panning{cursor:grabbing}
+  .viewport.drag::after{content:"";position:absolute;inset:8px;border:2px dashed var(--acc);border-radius:12px;background:color-mix(in srgb,var(--acc-soft) 55%,transparent);pointer-events:none;z-index:9}
+  .stage{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;line-height:0;background:#fff;box-shadow:var(--shadow);display:none}
+  .stage canvas{display:block;position:absolute;left:0;top:0;width:100%;height:100%}
+  .stage svg.ov{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+  .drop{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px}
+  .dropbox{display:flex;flex-direction:column;align-items:center;gap:14px;text-align:center;width:min(620px,92%);padding:54px 40px;cursor:pointer;border:2px dashed var(--line);border-radius:12px;background:var(--panel);transition:border-color .15s,background .15s}
+  .dropbox:hover{border-color:var(--acc)}
+  .viewport.drag .dropbox{border-color:var(--acc);background:var(--acc-soft)}
+  .dropbox .ico{width:54px;height:54px;border:2px solid var(--acc);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--acc)}
+  .dropbox .big{font-size:15px;font-weight:500}
+  .dropbox .or{font-size:12px;color:var(--ink-faint)}
+  .dropbox .desc{font-size:12px;color:var(--ink-dim);line-height:1.7;max-width:440px}
+  .pill{display:inline-block;font-size:12px;padding:6px 14px;border-radius:6px;background:var(--acc);color:var(--acc-ink);font-weight:700}
+
+  /* ---- プレビュー内ウインドウ（既定は右上） ---- */
+  .infowin{position:absolute;right:14px;top:14px;z-index:6;width:262px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 26px rgba(0,0,0,.18);font-size:12px;overflow:hidden}
+  .iwhd{display:flex;align-items:center;gap:8px;padding:7px 8px 7px 11px;background:var(--panel2);border-bottom:1px solid var(--line);cursor:move;user-select:none}
+  .iwhd .t{font-size:11px;font-weight:700;color:var(--ink-dim);letter-spacing:.06em;flex:1}
+  .iwhd button{border:0;background:none;color:var(--ink-faint);cursor:pointer;font-size:13px;padding:0 4px;line-height:1}
+  .iwhd button:hover{color:var(--ink)}
+  .infowin.min .iwbd{display:none}
+  .infowin.min .iwhd{border-bottom:0}
+  .iwbd{padding:9px 11px 10px;display:flex;flex-direction:column;gap:8px;max-height:calc(100% - 40px);overflow:auto}
+  .curpg{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  .curpg .pn{font-family:var(--mono);font-weight:600}
+  .curpg .sz{font-family:var(--mono);font-size:13px;color:var(--ink)}
+  .tag{font-size:10.5px;padding:1px 7px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);color:var(--ink-dim)}
+  .tag.sp{background:var(--acc-soft);border-color:var(--acc);color:var(--acc-text)}
+  .tag.ng{background:color-mix(in srgb,var(--red) 12%,var(--panel));border-color:var(--red);color:var(--red)}
+  .counts{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .counts div{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 7px}
+  .counts b{display:block;font-family:var(--mono);font-size:18px;font-weight:600;line-height:1.1}
+  .counts span{font-size:10.5px;color:var(--ink-dim)}
+  .counts .ng b{color:var(--red)}
+  .jump{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--red)}
+  .jump button{margin-left:auto;font-size:11.5px;border:1px solid var(--red);background:var(--panel);color:var(--red);border-radius:6px;padding:3px 9px;cursor:pointer}
+  .jump button:hover{background:color-mix(in srgb,var(--red) 10%,var(--panel))}
+  .sizes{width:100%;border-collapse:collapse;font-size:11px}
+  .sizes td{padding:2px 0;border-bottom:1px dashed var(--line);color:var(--ink)}
+  .sizes td.m{font-family:var(--mono)}
+  .sizes td.r{text-align:right;color:var(--ink-dim)}
+  .notes{display:flex;flex-direction:column;gap:5px}
+  .note{font-size:11px;line-height:1.5;padding:5px 8px;border-left:3px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%,var(--panel));border-radius:0 4px 4px 0}
+  .note.ng{border-color:var(--red);background:color-mix(in srgb,var(--red) 9%,var(--panel))}
+  .note.info{border-color:var(--acc);background:var(--acc-soft)}
+  .hasbox{font-size:11.5px;line-height:1.6;padding:8px 9px;border:1.5px solid var(--warn);border-radius:8px;background:color-mix(in srgb,var(--warn) 10%,var(--panel))}
+  .hasbox b{color:var(--warn)}
+
+  .vbar{display:flex;align-items:center;gap:14px;color:var(--ink-dim);font-size:12px;flex-wrap:wrap;flex:0 0 auto;border-top:1px solid var(--line);background:var(--panel);padding:8px 12px}
+  .vbar .hint{color:var(--ink-faint)}
+  .toggle{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .toggle input{accent-color:var(--acc)}
+  .corners{display:inline-flex;align-items:center;gap:3px}
+  .corners button{font-family:var(--mono);font-size:12px;border:1px solid var(--line);background:var(--panel2);color:var(--ink-dim);border-radius:5px;padding:2px 7px;cursor:pointer}
+  .corners button:hover{border-color:var(--acc);color:var(--ink)}
+  .zoomgrp{display:flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);margin-left:auto}
+  .zoomgrp button{border:0;background:transparent;color:var(--ink-dim);cursor:pointer;font-size:13px;padding:2px 7px;border-radius:4px}
+  .zoomgrp button:hover{background:var(--acc-soft);color:var(--ink)}
+  .zoomgrp .nav{font-family:var(--mono);font-size:12px;color:var(--ink);min-width:46px;text-align:center}
+
+  .progress{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 70%,transparent);display:none;align-items:center;justify-content:center;font-size:13px;z-index:90}
+  .progress.on{display:flex}
+  .kp-strip{flex:0 0 auto;display:flex;align-items:center;justify-content:flex-end;padding:4px 14px;border-top:1px solid var(--line);background:var(--panel);font-size:11px;color:var(--ink-dim)}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <div class="brand">
+    <svg class="mk" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="6" width="12" height="12" fill="currentColor" fill-opacity=".18"/><path d="M6 1.5v3M1.5 6h3M18 1.5v3M22.5 6h-3M6 22.5v-3M1.5 18h3M18 22.5v-3M22.5 18h-3" stroke-linecap="round"/></svg>
+    <span class="brandtxt"><h1>仕上がり線</h1><span class="ver">v1.0　·　local · no-upload</span></span>
+  </div>
+  <div class="sp"></div>
+  <div class="headrow">
+    <button class="themebtn" id="resetBtn" type="button" title="読み込んだPDFと設定をすべてクリア">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>リセット</span>
+    </button>
+    <button class="themebtn" id="themeBtn" type="button" title="ライト／ダークを切り替え">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/></svg><span id="themeLbl">ダーク</span>
+    </button>
+  </div>
+</header>
+
+<div class="setbar">
+  <div class="toolbar">
+    <div class="grp">
+      <span class="glabel">ページ</span>
+      <button class="btn icon" id="pgFirst" type="button" title="最初のページ">«</button>
+      <button class="btn icon" id="pgPrev" type="button" title="前のページ">‹</button>
+      <input id="pgInput" class="pginput" type="number" min="1" value="1" aria-label="ページ番号">
+      <span class="val" id="pgTotal">/ –</span>
+      <button class="btn icon" id="pgNext" type="button" title="次のページ">›</button>
+      <button class="btn icon" id="pgLast" type="button" title="最後のページ">»</button>
+    </div>
+    <div class="tsep"></div>
+    <div class="grp">
+      <span class="glabel">線</span>
+      <span class="swatch" id="swatch"></span>
+      <select class="sel" id="colorSel" title="線の色（全ファイル共通）">
+        <option value="k">K100</option>
+        <option value="white">白抜き</option>
+        <option value="c">C100</option>
+        <option value="m">M100</option>
+        <option value="y">Y100</option>
+        <option value="my">M100＋Y100</option>
+        <option value="cmyk">CMYKを指定…</option>
+      </select>
+      <span class="grp" id="cmykRow" hidden>
+        <span class="unit">C</span><input id="cC" class="numin s" type="number" min="0" max="100" step="1" value="0">
+        <span class="unit">M</span><input id="cM" class="numin s" type="number" min="0" max="100" step="1" value="0">
+        <span class="unit">Y</span><input id="cY" class="numin s" type="number" min="0" max="100" step="1" value="0">
+        <span class="unit">K</span><input id="cK" class="numin s" type="number" min="0" max="100" step="1" value="100">
+      </span>
+      <input id="lineMm" class="numin" type="number" step="0.01" min="0.01" value="0.08" title="線幅（全ファイル共通）"><span class="unit">mm</span>
+    </div>
+    <div class="tsep"></div>
+    <button class="btn settoggle" id="setToggle" type="button" aria-expanded="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      <span>詳細設定</span><span class="caret">▸</span>
+    </button>
+    <div class="tspacer"></div>
+    <button class="btn" id="saveAll" type="button" hidden>すべて保存</button>
+    <button class="btn primary" id="saveBtn" type="button" disabled>線を追加して保存</button>
+  </div>
+  <div class="settings collapsed" id="settings">
+    <div class="setfile" id="setFile">PDFを読み込むと設定できます。</div>
+    <div class="toolsec">
+      <div class="secttl">見開き判定</div>
+      <div class="secbody">単ページの仕上がり幅<input id="singleMm" class="numin" type="number" step="0.1" min="1"><span class="unit">mm</span></div>
+      <div class="secbody"><label><input type="checkbox" id="centerChk" checked>見開きはノド（中央）にも線を引く</label></div>
+      <div class="secnote">仕上がり幅がこの約2倍（±1mm）のページを見開きとします。開いたときに、いちばん小さい仕上がり幅を自動で入れます。</div>
+    </div>
+    <div class="toolsec">
+      <div class="secttl">対象ページ</div>
+      <div class="secbody"><input id="pgFrom" class="numin" type="number" min="1" value="1">〜<input id="pgTo" class="numin" type="number" min="1" value="1"><span class="unit" id="pgAll"></span></div>
+    </div>
+    <div class="toolsec">
+      <div class="secttl">位置の取得</div>
+      <div class="secbody"><select class="sel" id="posMode">
+        <option value="auto">自動（TrimBox → トンボ検出）</option>
+        <option value="fill">自動＋見つからないページだけ手動</option>
+        <option value="manual">すべて手動</option>
+      </select></div>
+      <div class="secbody" id="manualRow">幅<input id="mW" class="numin" type="number" step="0.1">高さ<input id="mH" class="numin" type="number" step="0.1"><span class="unit">mm</span></div>
+      <div class="secbody" id="manualRow2">左から<input id="mX" class="numin" type="number" step="0.1" placeholder="中央">下から<input id="mY" class="numin" type="number" step="0.1" placeholder="中央"><span class="unit">mm</span></div>
+      <div class="secnote">手動の位置は用紙（MediaBox）の左下から。空欄なら用紙の中央に置きます。</div>
+    </div>
+  </div>
+</div>
+
+<div class="jobtabs" id="jobtabs" hidden><div id="tabs" style="display:contents"></div><button class="jadd" id="tabAdd" type="button" title="PDFを追加して新しいタブで開く（ドロップでも追加できます）">＋ 追加</button></div>
+
+<main>
+  <div class="viewer">
+    <div class="viewport" id="viewport">
+      <div class="drop" id="drop">
+        <div class="dropbox" id="dropbox" role="button" tabindex="0">
+          <div class="ico"><svg width="28" height="28" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="6" width="12" height="12"/><path d="M6 1.5v3M1.5 6h3M18 1.5v3M22.5 6h-3M6 22.5v-3M1.5 18h3M18 22.5v-3M22.5 18h-3" stroke-linecap="round"/></svg></div>
+          <div class="big">ここにPDFをドロップ（複数可）</div>
+          <div class="or">または</div>
+          <span class="pill">PDFを選ぶ</span>
+          <div class="desc">仕上がり位置（TrimBox、なければ四隅のトンボ）を読み取り、仕上がり線を追加して保存します。見開きはノドにも線を引けます。元のページ内容には手を触れないので、レイヤー・透明効果はそのままです。PDFは外部に送信されません。</div>
+        </div>
+      </div>
+      <div class="stage" id="stage">
+        <canvas id="cv"></canvas>
+        <svg class="ov" id="ov" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="infowin" id="infowin" hidden>
+        <div class="iwhd" id="iwhd"><span class="t">仕上がり</span><button type="button" id="iwMin" title="たたむ／ひらく">－</button></div>
+        <div class="iwbd" id="iwbd"></div>
+      </div>
+    </div>
+    <div class="vbar" id="vbar" hidden>
+      <label class="toggle"><input type="checkbox" id="lineChk" checked>仕上がり線を表示</label>
+      <span class="corners" title="仕上がりの角を拡大して、線の位置を確認">角を拡大
+        <button type="button" data-corner="tl">↖</button><button type="button" data-corner="tr">↗</button><button type="button" data-corner="bl">↙</button><button type="button" data-corner="br">↘</button>
+      </span>
+      <span class="hint">ドラッグで移動／ホイールで拡大</span>
+      <div class="zoomgrp">
+        <button type="button" id="zoomOut" aria-label="縮小">−</button>
+        <span class="nav" id="zoomLabel">100%</span>
+        <button type="button" id="zoomIn" aria-label="拡大">＋</button>
+        <button type="button" id="zoomReset">全体</button>
+      </div>
+    </div>
+  </div>
+</main>
+<div class="kp-strip">© FUJIWARA PRINTING.inc</div>
+</div>
+
+<div class="progress" id="progress"></div>
+<input type="file" id="fileIn" accept="application/pdf,.pdf" multiple hidden>
+
+<script>
+"use strict";
+pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const CMAP_URL = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/";
+const { PDFDocument, PDFName, PDFArray, PDFRef, PDFDict, PDFRawStream, decodePDFRawStream } = PDFLib;
+
+const $ = id => document.getElementById(id);
+const PT_MM = 25.4 / 72;
+const mm2pt = v => v / PT_MM, pt2mm = v => v * PT_MM;
+const r1 = v => Math.round(v * 10) / 10;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+const SPREAD_TOL_MM = 1.0;
+const MARK = "%FJTRIMLINE";          // 追加ストリームの先頭に入れる識別子
+const KEY = "FJ_TrimLine";           // ページ辞書に残す目印
+const CSKEY = "FJTL_CS";             // 特色用に Resources/ColorSpace へ追加するキー
+const N_ = s => PDFName.of(s);
+
+// ---- state ----
+let files = [], act = -1, fileSeq = 0;
+const F = () => files[act];
+
+// =====================================================================
+// 内容ストリームの解析（TrimLine.js から移植）
+// =====================================================================
+function bytesToBin(u8) {
+  const parts = [];
+  for (let i = 0; i < u8.length; i += 8192) parts.push(String.fromCharCode.apply(null, u8.subarray(i, i + 8192)));
+  return parts.join("");
+}
+function strokeSegments(s) {
+  const segs = []; let path = [], ops = []; const stack = [];
+  let ctm = [1, 0, 0, 1, 0, 0], cur = null, startPt = null;
+  let i = 0; const n = s.length;
+  const tp = (x, y) => [ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]];
+  const seg = (a, b) => { if (a && b) path.push([a[0], a[1], b[0], b[1]]); };
+  const isWS = c => c === " " || c === "\n" || c === "\r" || c === "\t" || c === "\f" || c === "\0";
+  const isDelim = c => "()<>[]{}/%".indexOf(c) >= 0;
+  while (i < n) {
+    const c = s.charAt(i);
+    if (isWS(c)) { i++; continue; }
+    if (c === "%") { while (i < n && s.charAt(i) !== "\n" && s.charAt(i) !== "\r") i++; continue; }
+    if (c === "(") {
+      let depth = 1; i++;
+      while (i < n && depth > 0) { const ch = s.charAt(i); if (ch === "\\") i++; else if (ch === "(") depth++; else if (ch === ")") depth--; i++; }
+      ops.push(null); continue;
+    }
+    if (c === "<") {
+      if (s.charAt(i + 1) === "<") { i += 2; ops.push(null); continue; }
+      const e = s.indexOf(">", i); i = e < 0 ? n : e + 1; ops.push(null); continue;
+    }
+    if (c === ">" || c === "[" || c === "]" || c === "{" || c === "}") { i++; if (c === ">") i++; ops.push(null); continue; }
+    if (c === "/") { i++; while (i < n && !isWS(s.charAt(i)) && !isDelim(s.charAt(i))) i++; ops.push(null); continue; }
+    const st = i;
+    while (i < n && !isWS(s.charAt(i)) && !isDelim(s.charAt(i))) i++;
+    const tok = s.substring(st, i);
+    if (tok === "") { i++; continue; }
+    if (/^[+\-]?(\d+\.?\d*|\.\d+)$/.test(tok)) { ops.push(parseFloat(tok)); continue; }
+    const a = ops; ops = []; const L = a.length; const num = k => a[L - k];
+    switch (tok) {
+      case "q": stack.push(ctm.slice(0)); break;
+      case "Q": if (stack.length) ctm = stack.pop(); break;
+      case "cm":
+        if (L >= 6) {
+          const m = [num(6), num(5), num(4), num(3), num(2), num(1)];
+          ctm = [m[0] * ctm[0] + m[1] * ctm[2], m[0] * ctm[1] + m[1] * ctm[3],
+                 m[2] * ctm[0] + m[3] * ctm[2], m[2] * ctm[1] + m[3] * ctm[3],
+                 m[4] * ctm[0] + m[5] * ctm[2] + ctm[4], m[4] * ctm[1] + m[5] * ctm[3] + ctm[5]];
+        }
+        break;
+      case "m": if (L >= 2) { cur = tp(num(2), num(1)); startPt = cur; } break;
+      case "l": if (L >= 2) { const p2 = tp(num(2), num(1)); seg(cur, p2); cur = p2; } break;
+      case "c": case "v": case "y": if (L >= 2) cur = tp(num(2), num(1)); break;
+      case "h": seg(cur, startPt); cur = startPt; break;
+      case "re":
+        if (L >= 4) {
+          const rx = num(4), ry = num(3), rw = num(2), rh = num(1);
+          const q1 = tp(rx, ry), q2 = tp(rx + rw, ry), q3 = tp(rx + rw, ry + rh), q4 = tp(rx, ry + rh);
+          seg(q1, q2); seg(q2, q3); seg(q3, q4); seg(q4, q1); cur = q1; startPt = q1;
+        }
+        break;
+      case "S": case "s": case "B": case "B*": case "b": case "b*":
+        for (const t of path) segs.push(t); path = []; break;
+      case "f": case "F": case "f*": case "n": path = []; break;
+      case "BI": {
+        let ei = s.indexOf("EI", i);
+        while (ei >= 0 && !(isWS(s.charAt(ei - 1)) && (ei + 2 >= n || isWS(s.charAt(ei + 2))))) ei = s.indexOf("EI", ei + 2);
+        i = ei < 0 ? n : ei + 2; break;
+      }
+    }
+  }
+  return segs;
+}
+// 四隅のトンボの内側の線＝仕上がり（日本式の二重トンボは外側が塗り足し）
+function trimFromMarks(segs, media) {
+  const W = media[2] - media[0], H = media[3] - media[1], TOL = 0.2;
+  const zoneX = W * 0.3, zoneY = H * 0.3, maxLen = Math.min(W, H) * 0.25;
+  const v = { tl: [], bl: [], tr: [], br: [] }, h = { tl: [], bl: [], tr: [], br: [] };
+  for (const s of segs) {
+    const x0 = Math.min(s[0], s[2]), x1 = Math.max(s[0], s[2]);
+    const y0 = Math.min(s[1], s[3]), y1 = Math.max(s[1], s[3]);
+    const isV = (x1 - x0) < 0.01 && (y1 - y0) > 1, isH = (y1 - y0) < 0.01 && (x1 - x0) > 1;
+    if (!isV && !isH) continue;
+    if ((isV ? y1 - y0 : x1 - x0) > maxLen) continue;
+    const left = x1 <= media[0] + zoneX, right = x0 >= media[2] - zoneX;
+    const bottom = y1 <= media[1] + zoneY, top = y0 >= media[3] - zoneY;
+    if (!(left || right) || !(top || bottom)) continue;
+    const key = (top ? "t" : "b") + (left ? "l" : "r");
+    if (isV) {
+      if (top ? (media[3] - y1) > zoneY / 2 : (y0 - media[1]) > zoneY / 2) continue;
+      v[key].push(x0);
+    } else {
+      if (left ? (x0 - media[0]) > zoneX / 2 : (media[2] - x1) > zoneX / 2) continue;
+      h[key].push(y0);
+    }
+  }
+  const common = (a, b) => { const r = []; for (const x of a) for (const y of b) if (Math.abs(x - y) <= TOL) { r.push((x + y) / 2); break; } return r; };
+  const mx = a => a.length ? Math.max(...a) : null, mn = a => a.length ? Math.min(...a) : null;
+  const L = mx(common(v.tl, v.bl)), R = mn(common(v.tr, v.br));
+  const B = mx(common(h.bl, h.br)), T = mn(common(h.tl, h.tr));
+  if (L === null || R === null || B === null || T === null) return null;
+  if (R - L < 10 || T - B < 10) return null;
+  return [L, B, R, T];
+}
+
+// =====================================================================
+// pdf-lib でページ情報を読む
+// =====================================================================
+function readBox(node, key) {
+  const a = node.lookupMaybe(N_(key), PDFArray);
+  if (!a || a.size() !== 4) return null;
+  const n = []; for (let i = 0; i < 4; i++) { const o = a.lookup(i); const v = o && o.asNumber ? o.asNumber() : NaN; if (isNaN(v)) return null; n.push(v); }
+  return [Math.min(n[0], n[2]), Math.min(n[1], n[3]), Math.max(n[0], n[2]), Math.max(n[1], n[3])];
+}
+function inheritedHolder(node, key) {   // key を持つ（継承元を含む）ノード
+  let nd = node, g = 0;
+  while (nd && g++ < 64) { if (nd.get(N_(key))) return nd; nd = nd.lookupMaybe(N_("Parent"), PDFDict); }
+  return null;
+}
+function inheritedBox(node, key) { const h = inheritedHolder(node, key); return h ? readBox(h, key) : null; }
+function near(a, b) { for (let i = 0; i < 4; i++) if (Math.abs(a[i] - b[i]) > 0.05) return false; return true; }
+
+// Contents → [{ref, stream}]
+function contentList(doc, node) {
+  const c = node.get(N_("Contents")); const out = [];
+  if (!c) return out;
+  let arr = null;
+  if (c instanceof PDFRef) { const o = doc.context.lookup(c); if (o instanceof PDFArray) arr = o; else out.push({ ref: c, stream: o }); }
+  else if (c instanceof PDFArray) arr = c;
+  if (arr) for (let i = 0; i < arr.size(); i++) { const r = arr.get(i); out.push({ ref: r instanceof PDFRef ? r : null, stream: doc.context.lookup(r) }); }
+  return out;
+}
+function streamText(st) {
+  if (!st) return "";
+  if (st instanceof PDFRawStream) return bytesToBin(decodePDFRawStream(st).decode());
+  if (st.getUnencodedContents) return bytesToBin(st.getUnencodedContents());
+  return "";
+}
+function rawBytes(st) {
+  if (st instanceof PDFRawStream) return st.contents;
+  if (st && st.getContents) return st.getContents();
+  return new Uint8Array(0);
+}
+function isMine(st) {
+  try { const raw = rawBytes(st); return bytesToBin(raw.subarray(0, 24)).indexOf(MARK) >= 0; } catch (e) { return false; }
+}
+
+// ---- 特色の収集 ----
+function nameText(nm) {
+  const raw = nm.asString().slice(1).replace(/#([0-9A-Fa-f]{2})/g, (m, h) => String.fromCharCode(parseInt(h, 16)));
+  const u = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) u[i] = raw.charCodeAt(i) & 255;
+  try { return new TextDecoder("utf-8", { fatal: true }).decode(u); } catch (e) { }
+  try { return new TextDecoder("shift_jis").decode(u); } catch (e) { }
+  return raw;
+}
+function altColor(doc, arr) {
+  try {
+    const alt = arr.lookup(2), fn = doc.context.lookup(arr.get(3));
+    const fd = fn instanceof PDFDict ? fn : (fn && fn.dict);
+    if (!fd) return null;
+    const ft = fd.lookup(N_("FunctionType")); if (!ft || ft.asNumber() !== 2) return null;
+    const c1 = fd.lookupMaybe(N_("C1"), PDFArray); if (!c1) return null;
+    const v = []; for (let i = 0; i < c1.size(); i++) v.push(c1.lookup(i).asNumber());
+    if (alt === N_("DeviceCMYK") && v.length === 4) return { cmyk: v };
+    if (alt === N_("DeviceRGB") && v.length === 3) return { rgb: v };
+    if (alt instanceof PDFArray && alt.lookup(0) === N_("Lab")) return null;
+  } catch (e) { }
+  return null;
+}
+function collectSpots(doc) {
+  const found = new Map(), seen = new Set();
+  const consider = v => {
+    const a = doc.context.lookup(v); if (!(a instanceof PDFArray) || a.size() < 4) return;
+    if (a.lookup(0) !== N_("Separation")) return;
+    const nm = a.lookup(1); if (!(nm instanceof PDFName)) return;
+    const name = nameText(nm); if (name === "All" || name === "None") return;
+    if (!found.has(name)) found.set(name, { obj: v, alt: altColor(doc, a) });
+  };
+  const scanRes = (res, depth) => {
+    if (!res || depth > 4) return;
+    const cs = res.lookupMaybe(N_("ColorSpace"), PDFDict);
+    if (cs) for (const [k, v] of cs.entries()) if (k !== N_(CSKEY)) consider(v);
+    const xo = res.lookupMaybe(N_("XObject"), PDFDict);
+    if (xo) for (const [, v] of xo.entries()) {
+      const key = v.toString(); if (seen.has(key)) continue; seen.add(key);
+      const st = doc.context.lookup(v);
+      if (st && st.dict && st.dict.lookup(N_("Subtype")) === N_("Form")) scanRes(st.dict.lookupMaybe(N_("Resources"), PDFDict), depth + 1);
+    }
+  };
+  doc.getPages().forEach(pg => { const h = inheritedHolder(pg.node, "Resources"); if (h) scanRes(h.lookupMaybe(N_("Resources"), PDFDict), 0); });
+  return found;
+}
+
+// トンボから求めた仕上がりが TrimBox の内側にある（各辺 1〜40mm 内側）＝ TrimBox はトンボ込みの外枠
+function marksInside(r, t) {
+  const lo = mm2pt(1), hi = mm2pt(40);
+  const d = [r[0] - t[0], r[1] - t[1], t[2] - r[2], t[3] - r[3]];
+  return d.every(v => v >= lo && v <= hi);
+}
+function analyzePages(doc) {
+  return doc.getPages().map((pg, i) => {
+    const node = pg.node;
+    const media = inheritedBox(node, "MediaBox") || [0, 0, 595.28, 841.89];
+    const trim = readBox(node, "TrimBox");
+    const rh = inheritedHolder(node, "Rotate"); const ro = rh ? rh.lookup(N_("Rotate")) : null;
+    const rot = (((ro && ro.asNumber ? ro.asNumber() : 0) % 360) + 360) % 360;
+    const list = contentList(doc, node);
+    const has = !!node.get(N_(KEY)) || list.some(e => isMine(e.stream));
+    const crop = inheritedBox(node, "CropBox");
+    const trimOk = trim && !near(trim, media);
+    // トンボは TrimBox の有無にかかわらず探す。
+    // Illustrator で「トリムマークを作成」したデータは、TrimBox＝アートボード（トンボを含む外枠）になっていて
+    // 本当の仕上がりはその内側のトンボで示されている。MediaBox が左右に広がっていることもあるので、
+    // 探す範囲は TrimBox → CropBox → MediaBox の順に試す。
+    let marks = null;
+    try {
+      const txt = list.filter(e => !isMine(e.stream)).map(e => streamText(e.stream)).join("\n");
+      if (txt.length < 30e6) {
+        const segs = strokeSegments(txt), tried = [];
+        for (const box of [trim, crop, media]) {
+          if (!box || tried.some(t => near(t, box))) continue;
+          tried.push(box);
+          marks = trimFromMarks(segs, box); if (marks) break;
+        }
+      }
+    } catch (e) { console.warn("page", i + 1, e); }
+    let auto = null;
+    if (trimOk && marks && marksInside(marks, trim)) auto = { rect: marks, src: "marks", note: "artboard" };
+    else if (trimOk) auto = { rect: trim.slice(), src: "trim" };
+    else if (marks) auto = { rect: marks, src: "marks" };
+    return { media, trim, rot, auto, has };
+  });
+}
+
+// =====================================================================
+// 線の色
+// =====================================================================
+const PRESET = { k: [0, 0, 0, 100], white: [0, 0, 0, 0], c: [100, 0, 0, 0], m: [0, 100, 0, 0], y: [0, 0, 100, 0], my: [0, 100, 100, 0] };
+function colorSpec() {
+  const v = $("colorSel").value;
+  if (v.indexOf("spot:") === 0) return { type: "spot", name: v.slice(5) };
+  if (v === "cmyk") return { type: "cmyk", cmyk: ["cC", "cM", "cY", "cK"].map(id => Math.max(0, Math.min(100, parseFloat($(id).value) || 0))) };
+  return { type: "cmyk", cmyk: PRESET[v] || PRESET.k, preset: v };
+}
+function colorLabel(c) {
+  if (c.type === "spot") return "特色 " + c.name;
+  if (c.preset === "white") return "白抜き";
+  const n = ["C", "M", "Y", "K"]; const p = c.cmyk.map((v, i) => v ? n[i] + v : "").filter(Boolean);
+  return p.length ? p.join(" ") : "白抜き";
+}
+function cmykRgb(c) { const [C, M, Y, K] = c.map(v => v / 100); return [255 * (1 - C) * (1 - K), 255 * (1 - M) * (1 - K), 255 * (1 - Y) * (1 - K)].map(Math.round); }
+function previewRgb(c, file) {
+  if (c.type === "cmyk") return c.preset === "k" ? [35, 31, 32] : cmykRgb(c.cmyk);
+  const sp = file && file.spots.get(c.name) || spotFromAny(c.name);
+  if (sp && sp.alt) { if (sp.alt.cmyk) return cmykRgb(sp.alt.cmyk.map(v => v * 100)); if (sp.alt.rgb) return sp.alt.rgb.map(v => Math.round(v * 255)); }
+  return [120, 120, 120];
+}
+function spotFromAny(name) { for (const f of files) if (f.spots.has(name)) return f.spots.get(name); return null; }
+function rebuildColorOptions() {
+  const sel = $("colorSel"), keep = sel.value;
+  [...sel.querySelectorAll("option[data-spot]")].forEach(o => o.remove());
+  const og = sel.querySelector("optgroup"); if (og) og.remove();
+  const names = new Set(); files.forEach(f => f.spots.forEach((v, k) => names.add(k)));
+  if (names.size) {
+    const g = document.createElement("optgroup"); g.label = "特色（PDF内で使用）";
+    [...names].sort().forEach(n => { const o = document.createElement("option"); o.value = "spot:" + n; o.textContent = n; o.dataset.spot = "1"; g.appendChild(o); });
+    sel.appendChild(g);
+  }
+  sel.value = [...sel.options].some(o => o.value === keep) ? keep : "k";
+}
+
+// =====================================================================
+// 配置計画
+// =====================================================================
+const visW = (p, r) => (p.rot === 90 || p.rot === 270) ? r[3] - r[1] : r[2] - r[0];
+const visH = (p, r) => (p.rot === 90 || p.rot === 270) ? r[2] - r[0] : r[3] - r[1];
+const numv = v => { const x = parseFloat(v); return isNaN(x) ? null : x; };
+function manualRect(f, p) {
+  const s = f.set, w = numv(s.mW), h = numv(s.mH); if (!(w > 0 && h > 0)) return null;
+  const m = p.media, W = mm2pt(w), H = mm2pt(h);
+  const x = numv(s.mX), y = numv(s.mY);
+  const l = x === null ? (m[0] + m[2] - W) / 2 : m[0] + mm2pt(x);
+  const b = y === null ? (m[1] + m[3] - H) / 2 : m[1] + mm2pt(y);
+  return [l, b, l + W, b + H];
+}
+function guessSingle(pages) {
+  let minW = 0;
+  pages.forEach(p => { if (!p.auto) return; const w = pt2mm(visW(p, p.auto.rect)); if (!minW || w < minW) minW = w; });
+  return minW ? String(r1(minW)) : "";
+}
+function computePlan(f) {
+  const s = f.set, n = f.pages.length;
+  const from = Math.max(1, parseInt(s.from, 10) || 1) - 1;
+  const to = Math.min(n, parseInt(s.to, 10) || n) - 1;
+  const sgl = mm2pt(numv(s.singleMm) || 0), tol = mm2pt(SPREAD_TOL_MM);
+  f.plan = f.pages.map((p, i) => {
+    const target = i >= from && i <= to;
+    let rect = null, src = "";
+    if (s.posMode === "manual" || (s.posMode === "fill" && !p.auto)) { rect = manualRect(f, p); src = rect ? "manual" : ""; }
+    else if (p.auto) { rect = p.auto.rect; src = p.auto.src; }
+    let kind = "";
+    if (rect) kind = (sgl > 0 && Math.abs(visW(p, rect) - sgl * 2) <= tol) ? "spread" : "single";
+    return { rect, src, kind, target };
+  });
+}
+function fileHas(f) { return f.pages.some(p => p.has); }
+function fileIssues(f) {   // 線の追加を止める問題（線入りファイルは除去なので対象外）
+  const c = colorSpec(), e = [];
+  if (fileHas(f)) return e;
+  if (!f.plan.some(p => p.target && p.rect)) e.push("線を追加できるページがありません（詳細設定の「位置の取得」を確認してください）");
+  if (c.type === "spot" && !f.spots.has(c.name)) e.push("特色「" + c.name + "」がこのPDFにありません");
+  return e;
+}
+
+// =====================================================================
+// 書き出し（追加 / 除去）
+// =====================================================================
+const f4 = v => (Math.round(v * 10000) / 10000).toString();
+const enc = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; };
+function colorOps(c) {
+  if (c.type === "spot") return "/" + CSKEY + " CS 1 SCN\n";
+  return c.cmyk.map(v => f4(v / 100)).join(" ") + " K\n";
+}
+function lineOps(p, pl, lw, center, c) {
+  const [L, B, R, T] = pl.rect, half = lw / 2;
+  let s = "\n" + MARK + " v1 trim line " + colorLabel(c).replace(/[^\x20-\x7e]/g, "?") + "\n/FJTrimLine BMC\nq\n" + colorOps(c) + f4(lw) + " w\n0 J 0 j 10 M [] 0 d\n";
+  s += f4(L) + " " + f4(B) + " " + f4(R - L) + " " + f4(T - B) + " re S\n";
+  if (pl.kind === "spread" && center) {
+    if (p.rot === 90 || p.rot === 270) { const cy = (B + T) / 2; s += f4(L - half) + " " + f4(cy) + " m " + f4(R + half) + " " + f4(cy) + " l S\n"; }
+    else { const cx = (L + R) / 2; s += f4(cx) + " " + f4(T + half) + " m " + f4(cx) + " " + f4(B - half) + " l S\n"; }
+  }
+  return s + "Q\nEMC\n";
+}
+// ページの Resources（継承元を含む）を取得。なければページに作る
+function resourcesOf(doc, node, create) {
+  const h = inheritedHolder(node, "Resources");
+  if (h) return h.lookupMaybe(N_("Resources"), PDFDict);
+  if (!create) return null;
+  const d = doc.context.obj({}); node.set(N_("Resources"), d); return d;
+}
+
+// ---- 検証 ----
+function resString(doc, node) {
+  const res = resourcesOf(doc, node, false); if (!res) return "";
+  return res.entries().map(([k, v]) => {
+    if (k === N_("ColorSpace")) {
+      const cs = doc.context.lookup(v);
+      const ent = cs instanceof PDFDict ? cs.entries().filter(([kk]) => kk !== N_(CSKEY)) : [];
+      return ent.length ? "/ColorSpace " + ent.map(([kk, vv]) => kk.toString() + " " + vv.toString()).sort().join(" ") : "";
+    }
+    return k.toString() + " " + doc.context.lookup(v).toString();
+  }).filter(Boolean).sort().join("|");
+}
+function snapshot(doc) {
+  return doc.getPages().map(pg => {
+    const list = contentList(doc, pg.node).filter(e => !isMine(e.stream));
+    const dictStr = pg.node.entries().filter(([k]) => k !== N_("Contents") && k !== N_(KEY) && k !== N_("Resources"))
+      .map(([k, v]) => k.toString() + " " + v.toString()).sort().join("|");
+    return { streams: list.map(e => rawBytes(e.stream)), dictStr, res: resString(doc, pg.node) };
+  });
+}
+// pdf-lib は保存時にヘッダーを %PDF-1.7 に書き換えるので、元のバージョン（PDF/X-4 なら 1.6 など）に戻す。
+// 同じ文字数の置き換えなので、ファイル内の位置（xref）はずれない。
+function pdfVersion(bytes) { const m = /%PDF-(\d\.\d)/.exec(bytesToBin(bytes.subarray(0, 1024))); return m ? m[1] : null; }
+function keepHeader(orig, out) {
+  const v = pdfVersion(orig), head = bytesToBin(out.subarray(0, 16)), i = head.indexOf("%PDF-");
+  if (!v || i < 0) return out;
+  const r = out.slice(); for (let k = 0; k < 3; k++) r[i + 5 + k] = v.charCodeAt(k);
+  return r;
+}
+// PDF/X に関わる文書情報（OutputIntents・XMPメタデータ・文書情報・文書ID）
+function pdfxStr(doc) {
+  const c = doc.catalog, ctx = doc.context, out = [];
+  const oi = c.get(N_("OutputIntents")); out.push("OI " + (oi ? ctx.lookup(oi).toString() : ""));
+  const md = c.get(N_("Metadata")); const ms = md ? ctx.lookup(md) : null;
+  out.push("MD " + (ms ? bytesToBin(rawBytes(ms)) : ""));
+  const ti = ctx.trailerInfo || {};
+  out.push("INFO " + (ti.Info ? ctx.lookup(ti.Info).toString() : ""));
+  out.push("ID " + (ti.ID ? ti.ID.toString() : ""));
+  return out.join("\n");
+}
+function catalogStr(doc) { const oc = doc.catalog.get(N_("OCProperties")); return oc ? doc.context.lookup(oc).toString() : ""; }
+function sameBytes(a, b) { if (a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; }
+
+async function verify(beforeBytes, afterBytes, expectMine) {
+  const A = await PDFDocument.load(beforeBytes, { updateMetadata: false, ignoreEncryption: true });
+  const B = await PDFDocument.load(afterBytes, { updateMetadata: false, ignoreEncryption: true });
+  const errs = [];
+  if (A.getPageCount() !== B.getPageCount()) errs.push("ページ数が変わっています");
+  const sa = snapshot(A), sb = snapshot(B);
+  let nStreams = 0;
+  for (let i = 0; i < Math.min(sa.length, sb.length); i++) {
+    const a = sa[i], b = sb[i];
+    if (a.streams.length !== b.streams.length) { errs.push((i + 1) + "p：元の内容ストリームの数が違います"); continue; }
+    for (let k = 0; k < a.streams.length; k++) {
+      nStreams++;
+      if (!sameBytes(a.streams[k], b.streams[k])) errs.push((i + 1) + "p：元の内容が変化しています（" + (k + 1) + "本目）");
+    }
+    if (a.dictStr !== b.dictStr) errs.push((i + 1) + "p：ページ設定（ボックス・回転等）が変化しています");
+    if (a.res !== b.res) errs.push((i + 1) + "p：Resources（フォント・画像・カラー等）が変化しています");
+  }
+  if (catalogStr(A) !== catalogStr(B)) errs.push("レイヤー定義（OCProperties）が変化しています");
+  if (pdfVersion(beforeBytes) !== pdfVersion(afterBytes)) errs.push("PDFのバージョンが変わっています（" + pdfVersion(beforeBytes) + " → " + pdfVersion(afterBytes) + "）");
+  if (pdfxStr(A) !== pdfxStr(B)) errs.push("PDF/X の情報（出力インテント・メタデータ・文書情報・文書ID）が変化しています");
+  let mineCount = 0;
+  B.getPages().forEach(pg => { if (contentList(B, pg.node).some(e => isMine(e.stream))) mineCount++; });
+  if (mineCount !== expectMine) errs.push("仕上がり線の入ったページ数が想定と違います（" + mineCount + " / 想定 " + expectMine + "）");
+  return { errs, nStreams };
+}
+
+async function buildAdd(f) {
+  const c = colorSpec(), lmm = parseFloat($("lineMm").value);
+  if (!(lmm > 0)) throw new Error("線幅が正しくありません");
+  const doc = await PDFDocument.load(f.bytes, { updateMetadata: false });
+  const ctx = doc.context, pgs = doc.getPages();
+  const lw = mm2pt(lmm);
+  let spotObj = null;
+  if (c.type === "spot") { const sp = collectSpots(doc).get(c.name); if (!sp) throw new Error("特色が見つかりません"); spotObj = sp.obj; }
+  const targets = f.plan.map((p, i) => i).filter(i => f.plan[i].target && f.plan[i].rect);
+  for (const i of targets) {
+    const node = pgs[i].node;
+    const orig = contentList(doc, node).map(e => e.ref).filter(Boolean);
+    const q0 = ctx.register(ctx.stream(enc("\n" + MARK + "-Q0\nq\n")));
+    const q1 = ctx.register(ctx.stream(enc("\n" + MARK + "-Q1\nQ\n")));
+    const ln = ctx.register(ctx.stream(enc(lineOps(f.pages[i], f.plan[i], lw, f.set.center, c))));
+    node.set(N_("Contents"), ctx.obj([q0, ...orig, q1, ln]));
+    const info = { V: 1, Q0: q0, Q1: q1, L: ln };
+    if (spotObj) {
+      if (!inheritedHolder(node, "Resources")) info.ResNew = true;
+      const res = resourcesOf(doc, node, true);
+      let cs = res.lookupMaybe(N_("ColorSpace"), PDFDict);
+      if (!cs) { cs = ctx.obj({}); res.set(N_("ColorSpace"), cs); info.CSNew = true; }
+      cs.set(N_(CSKEY), spotObj);
+    }
+    node.set(N_(KEY), ctx.obj(info));
+  }
+  const bytes = keepHeader(f.bytes, await doc.save({ updateFieldAppearances: false, useObjectStreams: false }));
+  const v = await verify(f.bytes, bytes, targets.length);
+  return { bytes, v, n: targets.length, name: baseName(f) + "_仕上がり線.pdf", kind: "add" };
+}
+async function buildRemove(f) {
+  const doc = await PDFDocument.load(f.bytes, { updateMetadata: false });
+  const ctx = doc.context; let n = 0; const csCheck = [];
+  for (const pg of doc.getPages()) {
+    const node = pg.node, list = contentList(doc, node);
+    const mine = list.filter(e => isMine(e.stream));
+    const info = node.lookupMaybe(N_(KEY), PDFDict);
+    if (!mine.length && !info) continue;
+    node.set(N_("Contents"), ctx.obj(list.filter(e => !isMine(e.stream)).map(e => e.ref).filter(Boolean)));
+    const res = resourcesOf(doc, node, false);
+    const cs = res && res.lookupMaybe(N_("ColorSpace"), PDFDict);
+    if (cs && cs.get(N_(CSKEY))) cs.delete(N_(CSKEY));
+    if (info && info.get(N_("CSNew")) && res) csCheck.push({ res, node: info.get(N_("ResNew")) ? node : null });
+    node.delete(N_(KEY));
+    mine.forEach(e => { if (e.ref) ctx.delete(e.ref); });
+    if (mine.length) n++;
+  }
+  csCheck.forEach(({ res, node }) => {
+    const cs = res.lookupMaybe(N_("ColorSpace"), PDFDict); if (cs && cs.entries().length === 0) res.delete(N_("ColorSpace"));
+    if (node && res.entries().length === 0) node.delete(N_("Resources"));
+  });
+  const bytes = keepHeader(f.bytes, await doc.save({ updateFieldAppearances: false, useObjectStreams: false }));
+  const v = await verify(f.bytes, bytes, 0);
+  return { bytes, v, n, name: baseName(f).replace(/_仕上がり線$/, "") + "_線除去.pdf", kind: "remove" };
+}
+function baseName(f) { return f.name.replace(/\.pdf$/i, ""); }
+
+
+// =====================================================================
+// 保存
+// =====================================================================
+const progress = msg => { $("progress").textContent = msg || ""; $("progress").classList.toggle("on", !!msg); };
+function download(bytes, name, type) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: type || "application/pdf" }));
+  const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 8000);
+}
+// 1ファイル分を作って検証。保存してよければ {bytes,name} を返す
+async function buildFile(f, quiet) {
+  const issues = fileIssues(f);
+  if (issues.length) { if (!quiet) alert(f.name + "\n\n" + issues.join("\n")); return { skip: issues.join("／") }; }
+  if (!fileHas(f)) {
+    const none = f.plan.filter(p => p.target && !p.rect).length;
+    if (none && !confirm(f.name + "\n\n仕上がり位置が見つからない " + none + " ページには線が入りません。保存しますか？")) return { skip: "キャンセル" };
+  }
+  const o = fileHas(f) ? await buildRemove(f) : await buildAdd(f);
+  if (o.v.errs.length && !confirm(f.name + "\n\n保存前の検証で問題が見つかりました。\n\n" + o.v.errs.slice(0, 6).join("\n") + (o.v.errs.length > 6 ? "\n…ほか" + (o.v.errs.length - 6) + "件" : "") + "\n\nこのまま保存しますか？")) return { skip: "検証NG" };
+  return o;
+}
+async function saveCurrent() {
+  const f = F(); if (!f) return;
+  progress(fileHas(f) ? "線を取り除いています…" : "線を追加しています…");
+  let o; try { o = await buildFile(f); } catch (e) { console.error(e); progress(); alert("保存できませんでした：" + e.message); return; }
+  progress();
+  if (o.skip) return;
+  download(o.bytes, o.name); f.saved = true; renderTabs(); flash("保存しました");
+}
+// すべてのタブを保存。ブラウザは連続ダウンロードを止めることがある（Safari）ので、
+// Chrome/Edge はフォルダを選んで一括保存、それ以外は ZIP 1つにまとめて保存する。
+async function saveAllFiles() {
+  if (!files.length) return;
+  let dir = null;
+  if (window.showDirectoryPicker && files.length > 1) {
+    try { dir = await window.showDirectoryPicker({ id: "kenpan-trimline", mode: "readwrite" }); }
+    catch (e) { if (e && e.name === "AbortError") return; dir = null; }
+  }
+  const outs = [], skipped = [];
+  for (const [k, f] of files.entries()) {
+    progress("作成しています… " + (k + 1) + " / " + files.length);
+    let o; try { o = await buildFile(f, true); } catch (e) { console.error(e); o = { skip: e.message }; }
+    if (o.skip) { skipped.push(f.name + "：" + o.skip); continue; }
+    outs.push({ f, o });
+  }
+  let how = "";
+  try {
+    if (!outs.length) { progress(); }
+    else if (outs.length === 1) { progress(); download(outs[0].o.bytes, outs[0].o.name); how = ""; }
+    else if (dir) {
+      progress("フォルダに保存しています…");
+      for (const { o } of outs) {
+        const name = await freeName(dir, o.name);
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable(); await w.write(o.bytes); await w.close();
+      }
+      how = "（選んだフォルダに保存）";
+    } else if (typeof JSZip !== "undefined") {
+      progress("ZIPにまとめています…");
+      const zip = new JSZip(), used = new Set();
+      for (const { o } of outs) { let n = o.name, k = 2; while (used.has(n)) n = o.name.replace(/\.pdf$/i, "(" + (k++) + ").pdf"); used.add(n); zip.file(n, o.bytes); }
+      const d = new Date(), pad = v => String(v).padStart(2, "0");
+      const blob = await zip.generateAsync({ type: "uint8array" });
+      progress(); download(blob, "仕上がり線_" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes()) + ".zip", "application/zip");
+      how = "（ZIPにまとめて保存）";
+    } else {
+      for (const { o } of outs) { progress(); download(o.bytes, o.name); await new Promise(r => setTimeout(r, 600)); }
+    }
+  } catch (e) { console.error(e); progress(); alert("保存できませんでした：" + e.message); return; }
+  progress();
+  outs.forEach(({ f }) => f.saved = true);
+  renderTabs();
+  if (skipped.length) alert(outs.length + " ファイルを保存しました" + how + "。\n\n保存しなかったファイル：\n" + skipped.join("\n"));
+  else flash(outs.length + " ファイルを保存しました");
+}
+async function freeName(dir, name) {   // 同名ファイルがあれば (2)(3)… を付ける（上書きしない）
+  let n = name, k = 2;
+  for (;;) { try { await dir.getFileHandle(n); n = name.replace(/\.pdf$/i, "(" + (k++) + ").pdf"); } catch (e) { return n; } }
+}
+function flash(msg) { const b = $("saveBtn"), o = b.textContent; b.textContent = msg; setTimeout(() => { b.textContent = o; refreshSaveBtn(); }, 1800); }
+
+// =====================================================================
+// 表示
+// =====================================================================
+const SRC_LABEL = { trim: "TrimBox", marks: "トンボから検出", manual: "手動" };
+const rangeTxt = a => { const r = []; let s = null, p = null; a.forEach(x => { if (s === null) { s = p = x; } else if (x === p + 1) p = x; else { r.push(s === p ? s : s + "–" + p); s = p = x; } }); if (s !== null) r.push(s === p ? s : s + "–" + p); return r.join(", "); };
+
+function renderTabs() {
+  $("jobtabs").hidden = !files.length;
+  $("tabs").innerHTML = files.map((f, i) => {
+    const none = f.plan.filter(p => p.target && !p.rect).length;
+    const b = fileHas(f) ? ["has", "線あり"] : fileIssues(f).length ? ["ng", "要確認"] : none ? ["ng", "未検出 " + none] : [f.saved ? "on" : "", f.saved ? "保存済" : f.pages.length + "p"];
+    return "<div class='jtab" + (i === act ? " active" : "") + "' data-i='" + i + "' title='" + esc(f.name) + "'><span class='jn'>" + esc(f.name) + "</span><span class='jb " + b[0] + "'>" + b[1] + "</span><button class='jx' type='button' data-x='" + i + "' title='閉じる'>×</button></div>";
+  }).join("");
+  $("tabs").querySelectorAll(".jtab").forEach(el => el.onclick = e => { if (e.target.closest(".jx")) return; switchTo(+el.dataset.i); });
+  $("tabs").querySelectorAll(".jx").forEach(b => b.onclick = e => { e.stopPropagation(); closeFile(+b.dataset.x); });
+  $("saveAll").hidden = files.length < 2;
+  const unsaved = files.filter(f => !f.saved).length;
+  $("saveAll").textContent = "すべて保存（" + files.length + "）";
+  $("saveAll").title = "開いている " + files.length + " ファイルをまとめて保存します" + (window.showDirectoryPicker ? "（保存先のフォルダを選びます）" : "（ZIPにまとめます）");
+  $("saveAll").classList.toggle("pulse", files.length > 1 && unsaved > 0);
+}
+function refreshSaveBtn() {
+  const f = F(), b = $("saveBtn");
+  b.disabled = !f; b.classList.toggle("rm", !!f && fileHas(f));
+  b.textContent = f && fileHas(f) ? "線を取り除いて保存" : "線を追加して保存";
+  b.title = f && fileHas(f) ? "本ツールで追加した仕上がり線だけを取り除いたPDFを保存します" : "仕上がり線を追加したPDFを保存します（元のファイルはそのまま残ります）";
+}
+function loadSettingsUI(f) {
+  const s = f.set;
+  $("singleMm").value = s.singleMm; $("centerChk").checked = s.center;
+  $("pgFrom").value = s.from; $("pgTo").value = s.to; $("pgFrom").max = $("pgTo").max = f.pages.length;
+  $("pgAll").textContent = "（全" + f.pages.length + "ページ）";
+  $("posMode").value = s.posMode; ["mW", "mH", "mX", "mY"].forEach(k => $(k).value = s[k]);
+  $("setFile").innerHTML = "このファイルの設定：<b>" + esc(f.name) + "</b>";
+}
+function readSettingsUI(f) {
+  const s = f.set;
+  s.singleMm = $("singleMm").value; s.center = $("centerChk").checked;
+  s.from = $("pgFrom").value; s.to = $("pgTo").value; s.posMode = $("posMode").value;
+  ["mW", "mH", "mX", "mY"].forEach(k => s[k] = $(k).value);
+}
+function refresh() {
+  files.forEach(computePlan);
+  rebuildColorOptions();
+  const c = colorSpec(), f = F();
+  $("cmykRow").hidden = $("colorSel").value !== "cmyk";
+  const rgb = previewRgb(c, f);
+  $("swatch").style.background = "rgb(" + rgb.join(",") + ")";
+  $("swatch").title = colorLabel(c);
+  const man = f && f.set.posMode !== "auto";
+  ["manualRow", "manualRow2"].forEach(id => $(id).style.opacity = man ? "" : ".45");
+  renderTabs(); refreshSaveBtn(); renderInfo(); drawOverlay();
+}
+function renderInfo() {
+  const f = F(), w = $("infowin");
+  w.hidden = !f; if (!f) return;
+  const pl = f.plan, pg = f.pages, i = f.cur, p = pl[i];
+  let h = "";
+  if (fileHas(f)) {
+    const hp = pl.map((x, k) => pg[k].has ? k + 1 : 0).filter(Boolean);
+    h += "<div class='hasbox'>このPDFには本ツールの仕上がり線が<b>すでに入っています</b>（" + rangeTxt(hp) + "）。<br>二重に引かないよう、追加はできません。右上の「線を取り除いて保存」で線だけを外せます。</div>";
+  } else {
+    h += "<div class='curpg'><span class='pn'>p" + (i + 1) + "</span>";
+    if (!p.target) h += "<span class='tag'>対象外</span>";
+    else if (!p.rect) h += "<span class='tag ng'>位置が見つかりません</span>";
+    else h += "<span class='tag" + (p.kind === "spread" ? " sp" : "") + "'>" + (p.kind === "spread" ? "見開き" : "単ページ") + "</span><span class='sz'>" + r1(pt2mm(visW(pg[i], p.rect))).toFixed(1) + " × " + r1(pt2mm(visH(pg[i], p.rect))).toFixed(1) + "</span><span class='tag'>" + SRC_LABEL[p.src] + "</span>";
+    h += "</div>";
+    const T = pl.filter(x => x.target), none = T.filter(x => !x.rect).length;
+    h += "<div class='counts'><div><b>" + T.filter(x => x.rect && x.kind === "single").length + "</b><span>単ページ</span></div><div><b>" + T.filter(x => x.rect && x.kind === "spread").length + "</b><span>見開き</span></div><div class='" + (none ? "ng" : "") + "'><b>" + none + "</b><span>未検出</span></div></div>";
+    if (none) h += "<div class='jump'>位置が見つからないページがあります<button type='button' id='jumpNone'>次の未検出へ ▶</button></div>";
+    const sz = new Map();
+    pl.forEach((x, k) => { if (!x.target || !x.rect) return;
+      const key = r1(pt2mm(visW(pg[k], x.rect))).toFixed(1) + " × " + r1(pt2mm(visH(pg[k], x.rect))).toFixed(1);
+      const e = sz.get(key) || { n: 0, kind: x.kind }; e.n++; sz.set(key, e); });
+    if (sz.size) h += "<table class='sizes'>" + [...sz.entries()].map(([k, e]) => "<tr><td class='m'>" + k + " mm</td><td>" + (e.kind === "spread" ? "見開き" : "単") + "</td><td class='r'>" + e.n + "p</td></tr>").join("") + "</table>";
+    const notes = [];
+    fileIssues(f).forEach(e => notes.push(["ng", e]));
+    if (none) notes.push(["ng", "詳細設定の「位置の取得」で幅・高さを入れると、見つからないページにも線を引けます。"]);
+    const mk = pl.map((x, k) => x.target && x.src === "marks" ? k + 1 : 0).filter(Boolean);
+    const mkA = mk.filter(n => pg[n - 1].auto && pg[n - 1].auto.note === "artboard"), mkN = mk.filter(n => mkA.indexOf(n) < 0);
+    if (mkN.length) notes.push(["", "p" + rangeTxt(mkN) + "：TrimBoxがないためトンボから位置を求めました。角を拡大して確認してください。"]);
+    if (mkA.length) notes.push(["", "p" + rangeTxt(mkA) + "：TrimBoxがトンボの外側（アートボード）だったため、内側のトンボから位置を求めました。角を拡大して確認してください。"]);
+    if (sz.size > 1) notes.push(["", "仕上がりサイズが " + sz.size + " 種類あります。"]);
+    const c = colorSpec();
+    if (c.type === "cmyk" && c.cmyk.every(v => v === 0)) notes.push(["info", "白抜きは白い紙の上では見えません。黒地・濃い地の上で使います。"]);
+    if (notes.length) h += "<div class='notes'>" + notes.map(n => "<div class='note " + n[0] + "'>" + esc(n[1]) + "</div>").join("") + "</div>";
+  }
+  $("iwbd").innerHTML = h;
+  if ($("jumpNone")) $("jumpNone").onclick = jumpNone;
+}
+function jumpNone() {
+  const f = F(); if (!f) return;
+  const list = f.plan.map((p, i) => p.target && !p.rect ? i : -1).filter(i => i >= 0); if (!list.length) return;
+  const nx = list.find(i => i > f.cur); gotoPage(nx !== undefined ? nx : list[0], true);
+}
+
+// ---- viewer（ドラッグで移動・ホイールで拡大） ----
+const vp = $("viewport"), stage = $("stage");
+let zoom = 1, fit = 1, renderedZoom = 1, panX = 0, panY = 0, pgW = 0, pgH = 0, reqId = 0, vp1 = null;
+const dpr = () => window.devicePixelRatio || 1;
+function applyView() {
+  stage.style.width = pgW * fit * renderedZoom + "px"; stage.style.height = pgH * fit * renderedZoom + "px";
+  stage.style.transform = "translate(" + panX + "px," + panY + "px) scale(" + (zoom / renderedZoom) + ")";
+  $("zoomLabel").textContent = Math.round(zoom * 100) + "%";
+  vp.classList.toggle("zoomed", zoom > 1.001);
+  updateStroke();
+}
+function clampPan() {
+  const W = pgW * fit * zoom, H = pgH * fit * zoom, vw = vp.clientWidth, vh = vp.clientHeight;
+  panX = Math.max(Math.min(0, vw - W - 16), Math.min(Math.max(16, (vw - W) / 2), panX));
+  panY = Math.max(Math.min(0, vh - H - 16), Math.min(Math.max(16, (vh - H) / 2), panY));
+}
+function centerView() { const W = pgW * fit * zoom, H = pgH * fit * zoom; panX = (vp.clientWidth - W) / 2; panY = (vp.clientHeight - H) / 2; clampPan(); }
+async function pdfOf(f) { if (!f.pdf) f.pdf = pdfjsLib.getDocument({ data: f.bytes.slice(), cMapUrl: CMAP_URL, cMapPacked: true }).promise; return f.pdf; }
+async function gotoPage(i, reset) {
+  const f = F(); if (!f) return;
+  f.cur = Math.max(0, Math.min(f.pages.length - 1, i));
+  $("pgInput").value = f.cur + 1; $("pgTotal").textContent = "/ " + f.pages.length; $("pgInput").max = f.pages.length;
+  const pg = await (await pdfOf(f)).getPage(f.cur + 1);
+  vp1 = pg.getViewport({ scale: 1 }); pgW = vp1.width; pgH = vp1.height;
+  fit = Math.max(0.05, Math.min((vp.clientWidth - 40) / pgW, (vp.clientHeight - 40) / pgH));
+  if (reset) { zoom = 1; renderedZoom = 1; }
+  await draw(pg);
+  if (reset) centerView();
+  clampPan(); applyView(); renderInfo(); drawOverlay();
+}
+async function draw(pgIn) {
+  const f = F(); if (!f) return;
+  const id = ++reqId;
+  const pg = pgIn || await (await pdfOf(f)).getPage(f.cur + 1);
+  let s = fit * zoom * dpr(); const maxPx = 36e6;
+  if (pgW * pgH * s * s > maxPx) s = Math.sqrt(maxPx / (pgW * pgH));
+  const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(pgW * s)); c.height = Math.max(1, Math.round(pgH * s));
+  try { await pg.render({ canvasContext: c.getContext("2d"), viewport: pg.getViewport({ scale: s }) }).promise; } catch (e) { return; }
+  if (id !== reqId) return;
+  const cv = $("cv"); cv.width = c.width; cv.height = c.height; cv.getContext("2d").drawImage(c, 0, 0);
+  renderedZoom = zoom; stage.style.display = "block"; applyView();
+}
+function drawOverlay() {
+  const ov = $("ov"), f = F();
+  if (!f || !vp1) { ov.innerHTML = ""; return; }
+  ov.setAttribute("viewBox", "0 0 " + pgW + " " + pgH);
+  const p = f.plan[f.cur];
+  if (!$("lineChk").checked || fileHas(f) || !p || !p.target || !p.rect) { ov.innerHTML = ""; return; }
+  const [L, B, R, T] = p.rect;
+  const a = vp1.convertToViewportPoint(L, B), b = vp1.convertToViewportPoint(R, T);
+  const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]), w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
+  const col = "rgb(" + previewRgb(colorSpec(), f).join(",") + ")";
+  let s = "<g id='ovg' fill='none' stroke='" + col + "' stroke-linejoin='miter'><rect x='" + x + "' y='" + y + "' width='" + w + "' height='" + h + "'/>";
+  if (p.kind === "spread" && f.set.center) s += "<line x1='" + (x + w / 2) + "' y1='" + y + "' x2='" + (x + w / 2) + "' y2='" + (y + h) + "'/>";
+  ov.innerHTML = s + "</g>";
+  updateStroke();
+}
+function updateStroke() {   // 実寸の線幅。ただし画面上で1px未満にはしない
+  const g = document.getElementById("ovg"); if (!g) return;
+  const lw = mm2pt(parseFloat($("lineMm").value) || 0.08), minU = 1 / Math.max(0.0001, fit * zoom);
+  g.setAttribute("stroke-width", Math.max(lw, minU));
+}
+let zooming = false, zoomQueued = false;
+async function zoomAt(fct, cx, cy) {
+  if (!F()) return;
+  const r = vp.getBoundingClientRect(), ox = cx - r.left, oy = cy - r.top;
+  const nz = Math.max(0.3, Math.min(12, Math.round(zoom * fct * 1000) / 1000));
+  if (nz === zoom) return;
+  const u = (ox - panX) / zoom, v = (oy - panY) / zoom;
+  zoom = nz; panX = ox - u * nz; panY = oy - v * nz;
+  clampPan(); applyView();
+  if (zooming) { zoomQueued = true; return; }
+  zooming = true;
+  do { zoomQueued = false; await draw(); } while (zoomQueued);
+  zooming = false;
+}
+const zoomBtn = fct => { const r = vp.getBoundingClientRect(); zoomAt(fct, r.left + r.width / 2, r.top + r.height / 2); };
+async function zoomCorner(c) {
+  const f = F(); const p = f && f.plan[f.cur]; if (!p || !p.rect || !vp1) return;
+  const [L, B, R, T] = p.rect;
+  const pts = [[L, B], [R, B], [R, T], [L, T]].map(q => vp1.convertToViewportPoint(q[0], q[1]));
+  const xs = pts.map(q => q[0]), ys = pts.map(q => q[1]);
+  const x = c[1] === "l" ? Math.min(...xs) : Math.max(...xs), y = c[0] === "t" ? Math.min(...ys) : Math.max(...ys);
+  zoom = 8; panX = vp.clientWidth / 2 - x * fit * zoom; panY = vp.clientHeight / 2 - y * fit * zoom;
+  clampPan(); applyView(); await draw();
+}
+
+// =====================================================================
+// ファイル
+// =====================================================================
+async function addFiles(list) {
+  const pdfs = [...list].filter(f => /\.pdf$/i.test(f.name) || f.type === "application/pdf");
+  if (!pdfs.length) return;
+  const errs = [], first = files.length;
+  for (const [k, file] of pdfs.entries()) {
+    progress("読み込んでいます… " + (k + 1) + " / " + pdfs.length);
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let doc;
+      try { doc = await PDFDocument.load(buf, { updateMetadata: false }); }
+      catch (e) { errs.push(file.name + "：" + (/encrypt/i.test(e.message) ? "暗号化されています（先に「ロック解除」ツールで解除してください）" : e.message)); continue; }
+      const pages = analyzePages(doc);
+      files.push({
+        id: ++fileSeq, name: file.name, bytes: buf, pages, spots: collectSpots(doc), pdf: null, cur: 0, plan: [], saved: false,
+        set: { singleMm: guessSingle(pages), center: true, from: "1", to: String(pages.length), posMode: "auto", mW: "", mH: "", mX: "", mY: "" }
+      });
+    } catch (e) { console.error(e); errs.push(file.name + "：" + e.message); }
+  }
+  progress();
+  if (errs.length) alert("読み込めなかったファイルがあります。\n\n" + errs.join("\n"));
+  if (files.length > first) { $("drop").hidden = true; $("vbar").hidden = false; switchTo(first); }
+}
+function switchTo(i) {
+  act = i; const f = F(); if (!f) return;
+  loadSettingsUI(f); refresh(); gotoPage(f.cur, true);
+}
+function closeFile(i) {
+  files.splice(i, 1);
+  if (!files.length) { resetAll(); return; }
+  if (act > i || act >= files.length) act--;
+  switchTo(Math.max(0, act));
+}
+function resetAll() {
+  files = []; act = -1; vp1 = null; reqId++;
+  stage.style.display = "none"; $("drop").hidden = false; $("vbar").hidden = true; $("infowin").hidden = true; $("ov").innerHTML = "";
+  $("pgTotal").textContent = "/ –"; $("pgInput").value = 1; $("setFile").textContent = "PDFを読み込むと設定できます。";
+  refresh();
+}
+
+// ---- theme ----
+function applyTheme(t) { document.documentElement.dataset.theme = t; $("themeLbl").textContent = t === "dark" ? "ライト" : "ダーク"; try { localStorage.setItem("kenpan-trimline-theme", t); } catch (e) { } }
+try { applyTheme(localStorage.getItem("kenpan-trimline-theme") || "light"); } catch (e) { applyTheme("light"); }
+$("themeBtn").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+// ---- wire up ----
+$("setToggle").onclick = () => { const c = $("settings").classList.toggle("collapsed"); $("setToggle").setAttribute("aria-expanded", String(!c)); };
+document.addEventListener("pointerdown", e => { if (!$("settings").classList.contains("collapsed") && !e.target.closest(".setbar")) { $("settings").classList.add("collapsed"); $("setToggle").setAttribute("aria-expanded", "false"); } });
+$("resetBtn").onclick = resetAll;
+$("dropbox").onclick = () => $("fileIn").click();
+$("dropbox").onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("fileIn").click(); } };
+$("tabAdd").onclick = () => $("fileIn").click();
+$("fileIn").onchange = e => { const l = [...e.target.files]; e.target.value = ""; if (l.length) addFiles(l); };
+$("saveBtn").onclick = saveCurrent;
+$("saveAll").onclick = saveAllFiles;
+$("pgFirst").onclick = () => gotoPage(0, true);
+$("pgPrev").onclick = () => F() && gotoPage(F().cur - 1, true);
+$("pgNext").onclick = () => F() && gotoPage(F().cur + 1, true);
+$("pgLast").onclick = () => F() && gotoPage(F().pages.length - 1, true);
+$("pgInput").onchange = () => gotoPage((parseInt($("pgInput").value, 10) || 1) - 1, true);
+["colorSel", "cC", "cM", "cY", "cK", "lineMm"].forEach(id => $(id).addEventListener("input", refresh));
+["singleMm", "pgFrom", "pgTo", "posMode", "mW", "mH", "mX", "mY", "centerChk"].forEach(id =>
+  $(id).addEventListener("input", () => { const f = F(); if (!f) return; readSettingsUI(f); f.saved = false; refresh(); }));
+$("lineChk").onchange = drawOverlay;
+document.querySelectorAll("[data-corner]").forEach(b => b.onclick = () => zoomCorner(b.dataset.corner));
+$("zoomIn").onclick = () => zoomBtn(1.25); $("zoomOut").onclick = () => zoomBtn(1 / 1.25);
+$("zoomReset").onclick = () => { if (!F()) return; zoom = 1; centerView(); applyView(); draw(); };
+vp.addEventListener("wheel", e => { if (!F()) return; e.preventDefault(); zoomAt(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX, e.clientY); }, { passive: false });
+let pan = null;
+vp.addEventListener("pointerdown", e => { if (!F() || e.button !== 0 || e.target.closest(".dropbox,.infowin")) return; pan = { x: e.clientX, y: e.clientY, px: panX, py: panY }; vp.classList.add("panning"); });
+window.addEventListener("pointermove", e => { if (!pan) return; panX = pan.px + e.clientX - pan.x; panY = pan.py + e.clientY - pan.y; clampPan(); applyView(); });
+window.addEventListener("pointerup", () => { pan = null; vp.classList.remove("panning"); });
+let rsT = null; window.addEventListener("resize", () => { clearTimeout(rsT); rsT = setTimeout(() => { if (F()) gotoPage(F().cur, true); }, 150); });
+document.addEventListener("keydown", e => { if (!F()) return; const tag = (e.target && e.target.tagName) || ""; if (tag === "INPUT" || tag === "SELECT") return;
+  if (e.key === "ArrowLeft") $("pgPrev").click(); if (e.key === "ArrowRight") $("pgNext").click(); });
+
+// ---- プレビュー内ウインドウ（既定は右上。ドラッグで移動・たたむ） ----
+$("iwMin").onclick = () => { $("infowin").classList.toggle("min"); $("iwMin").textContent = $("infowin").classList.contains("min") ? "＋" : "－"; };
+(() => { let d = null; const w = $("infowin");
+  $("iwhd").addEventListener("pointerdown", e => { if (e.target.closest("button")) return;
+    d = { x: e.clientX, y: e.clientY, l: w.offsetLeft, t: w.offsetTop };
+    w.style.left = w.offsetLeft + "px"; w.style.right = "auto"; e.preventDefault(); });
+  window.addEventListener("pointermove", e => { if (!d) return;
+    w.style.left = Math.max(0, Math.min(vp.clientWidth - w.offsetWidth, d.l + e.clientX - d.x)) + "px";
+    w.style.top = Math.max(0, Math.min(vp.clientHeight - 30, d.t + e.clientY - d.y)) + "px"; });
+  window.addEventListener("pointerup", () => d = null);
+})();
+
+// ---- drag & drop（いつでも追加可） ----
+let dragDepth = 0;
+window.addEventListener("dragenter", e => { e.preventDefault(); dragDepth++; vp.classList.add("drag"); });
+window.addEventListener("dragover", e => e.preventDefault());
+window.addEventListener("dragleave", e => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; vp.classList.remove("drag"); } });
+window.addEventListener("drop", e => { e.preventDefault(); dragDepth = 0; vp.classList.remove("drag"); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); });
+refresh();
+</script>
+<script src="../assets/kenpan-nav.js"></script>
+</body>
+</html>
