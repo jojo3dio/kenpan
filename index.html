@@ -491,10 +491,11 @@ const ICONS={
   gutter:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4.5" width="18" height="15" rx="1.6"/><path d="M8.6 7.5v9M15.4 7.5v9" stroke-linecap="round" opacity=".5"/><path d="M12 4.5v15" stroke-width="3.6" stroke-linecap="round"/></svg>',
   bleed:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4.5" width="15" height="15" rx="1.6"/><path d="M6 3.4v17.2" stroke-width="2.6" stroke-linecap="round"/><path d="M3 3.4v17.2" stroke-dasharray="2 2.4" stroke-linecap="round" opacity=".7"/><path d="M10.4 12h6.4M13 9.6 10.4 12 13 14.4" stroke-linecap="round" stroke-linejoin="round" opacity=".6"/></svg>',
   trim:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1.2"/><path d="M3 3h18v18H3z" stroke-dasharray="2.2 2.2" stroke-width="1.5" stroke-linecap="round"/><path d="M9.2 12.1l1.9 1.9 3.7-4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  plate:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="12" r="6.2"/><circle cx="15" cy="12" r="6.2" fill="currentColor" fill-opacity=".25"/></svg>'
+  plate:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="12" r="6.2"/><circle cx="15" cy="12" r="6.2" fill="currentColor" fill-opacity=".25"/></svg>',
+  trimline:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6.5" y="6.5" width="11" height="11"/><path d="M6.5 1.8v2.6M1.8 6.5h2.6M17.5 1.8v2.6M22.2 6.5h-2.6M6.5 22.2v-2.6M1.8 17.5h2.6M17.5 22.2v-2.6M22.2 17.5h-2.6" stroke-width="1.6" stroke-linecap="round"/></svg>'
 };
 const ICON_KEYS=Object.keys(ICONS);
-const ICON_COLORS={ barcode:'#2563eb',position:'#0d9488',diff:'#7c3aed',toc:'#d94f95',check:'#16a34a',doc:'#e11d48',ruler:'#0891b2',ribbon:'#dc2626',spread:'#6d5cd6',gutter:'#00b4d8',unlock:'#0f7a56',bleed:'#c026d3',trim:'#5457c9',plate:'#f26a1e' };
+const ICON_COLORS={ barcode:'#2563eb',position:'#0d9488',diff:'#7c3aed',toc:'#d94f95',check:'#16a34a',doc:'#e11d48',ruler:'#0891b2',ribbon:'#dc2626',spread:'#6d5cd6',gutter:'#00b4d8',unlock:'#0f7a56',bleed:'#c026d3',trim:'#5457c9',plate:'#f26a1e',trimline:'#16a34a' };
 const colorOf=k=>ICON_COLORS[k]||'#64748b';
 
 /* ツール名の改行位置を明示指定（既定ツールのみ。未指定はブラウザ標準+text-wrap:balanceに委ねる） */
@@ -537,7 +538,9 @@ const DEFAULTS=[
   {name:'権限ロック解除', url:'edit/pdf-unlock.html', manual:'manual/manual-unlock.html', cat:'制限解除', icon:'unlock', group:'edit',
    desc:'入稿PDFにかかった印刷・コピー・編集などの権限制限（オーナーパスワード）を外し、面付け・下版に使える状態にします。複数ファイルをまとめて処理でき、元ファイルは変更せず別名で書き出します。開くときにパスワードを要求される閲覧制限には対応していません。'},
   {name:'版色チェンジ', url:'edit/hanshoku-change.html', manual:'manual/manual-hanshoku.html', cat:'色の置き換え', icon:'plate', group:'edit',
-   desc:'PDFで使われている色を一覧にし、レジストレーションの文字・罫線をK版に直したり、K版で作ったデータを校正・納品用に特色へ置き換えたりします。紛れ込んだ混色も一括で整理でき、特色は網%そのまま、混色はAcrobatと同じDot Gain 15%で換算します。'}
+   desc:'PDFで使われている色を一覧にし、レジストレーションの文字・罫線をK版に直したり、K版で作ったデータを校正・納品用に特色へ置き換えたりします。紛れ込んだ混色も一括で整理でき、特色は網%そのまま、混色はAcrobatと同じDot Gain 15%で換算します。'},
+  {name:'仕上がり線', url:'edit/trim-line.html', manual:'manual/manual-trim-line.html', cat:'罫線付加', icon:'trimline', group:'edit',
+   desc:'仕上がり位置（TrimBox、なければ四隅のトンボ）を読み取り、K100の仕上がり線を追加します。見開きはノドにも線を引け、色は白抜き・プロセス色・特色にも変えられます。元のページ内容には手を触れず線だけを重ねるので、レイヤー・透明効果・PDF/X-4 の情報はそのまま。本ツールで入れた線だけを、あとから取り除くこともできます。'}
 ];
 
 let tools=load();
