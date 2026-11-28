@@ -391,7 +391,7 @@
 <header>
   <div class="brand">
     <svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="12" r="6.5" fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width="1.6"/></svg>
-    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.35　·　local · no-upload</span></span>
+    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.36　·　local · no-upload</span></span>
   </div>
   <div class="sp"></div>
   <div class="headrow">
@@ -1045,6 +1045,15 @@ function makeHanshokuCore(PDFLib) {
     out.set(bytes.subarray(last), o);
     return out;
   }
+  // pdf-lib で丸ごと保存するとヘッダーが %PDF-1.7 に書き換わるので、元のバージョン（PDF/X-4 なら 1.6 など）に戻す。
+  // 同じ文字数の置き換えなので xref の位置はずれない。（通常の追記保存では元のヘッダーがそのまま残る）
+  function keepHeader(orig, out) {
+    const m = /%PDF-(\d\.\d)/.exec(lat(orig, 0, Math.min(orig.length, 1024)));
+    const i = lat(out, 0, Math.min(out.length, 16)).indexOf('%PDF-');
+    if (!m || i < 0) return out;
+    const r = out.slice(); for (let k = 0; k < 3; k++) r[i + 5 + k] = m[1].charCodeAt(k);
+    return r;
+  }
   function serialize(obj) { const n = obj.sizeInBytes(); const u = new Uint8Array(n); obj.copyBytesInto(u, 0); return u; }
   function writeIncremental(bytes, ctx, refs, info) {
     refs.sort((p, q) => p.objectNumber - q.objectNumber);
@@ -1397,7 +1406,7 @@ function makeHanshokuCore(PDFLib) {
     }
     const result = { pages: pageRep, sum, notes: [...notes.values()], output: null, mode: null };
     if (!changed.size) return result;
-    if (!info) { result.output = await doc.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false }); result.mode = 'full'; }
+    if (!info) { result.output = keepHeader(bytes, await doc.save({ useObjectStreams: false, addDefaultPage: false, updateFieldAppearances: false })); result.mode = 'full'; }
     else { result.output = writeIncremental(bytes, ctx, [...changed.values()], info); result.mode = 'incremental'; }
     return result;
   }
