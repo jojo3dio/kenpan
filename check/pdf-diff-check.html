@@ -389,7 +389,7 @@
 <div class="app">
   <header>
     <div class="brand"><span class="mk" style="background:none;width:26px;height:26px;transform:none;color:var(--amber);display:flex;align-items:center;justify-content:center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/><path d="M7 9h0M7 13h0" stroke-linecap="round"/></svg></span>
-      <span class="brandtxt"><h1>下版PDF 差分チェッカー</h1><span class="ver">v1.26　·　local · no-upload</span></span>
+      <span class="brandtxt"><h1>下版PDF 差分チェッカー</h1><span class="ver">v1.27　·　local · no-upload</span></span>
     </div>
     <div class="loaders">
       <label class="drop a" id="dropA">
@@ -1291,11 +1291,26 @@ function detectTomboRect(imgData, W, H, dpi){
   return {x:left, y:top, w:right-left, h:bot-top};
 }
 // A/B双方からトンボを検出し、仕上がり矩形の中心を合わせるオフセットを返す。検出できなければnull。
+// v1.27 検出した仕上がり矩形の「＋3.5mm」より外にあるインクの割合（2px間引き）
+function tomboInkOutside(imgData, W, H, r, dpi){
+  const d=imgData.data, g=Math.round(3.5/25.4*dpi);
+  const X0=r.x-g, Y0=r.y-g, X1=r.x+r.w+g, Y1=r.y+r.h+g; let out=0, ink=0;
+  for(let y=0;y<H;y+=2) for(let x=0;x<W;x+=2){ if(x>=X0&&x<X1&&y>=Y0&&y<Y1) continue; out++; const i=(y*W+x)<<2; if(d[i]+d[i+1]+d[i+2]<600) ink++; }
+  return out? Math.round(ink/out*1000)/1000 : 0;
+}
 function tryTomboAlign(a,b){
   if(!a||!b||!S.aData||!S.bData) return null;
   const ta=detectTomboRect(S.aData,S.aW,S.aH,S.dpi);
   const tb=detectTomboRect(S.bData,S.bW,S.bH,S.dpi);
+  // v1.27 絵柄の罫・枠（四角い囲み・斜線など）をトンボと誤認した矩形を捨てる。
+  //  本物の仕上がりなら「仕上がり＋3.5mm」の外はトンボ線とスラグだけでインクはほぼ無い（boxesFromDrawnTombo と同じ判定）。
+  //  外に絵柄が大きく残る矩形を仕上がりにすると、その外側の差分が「仕上がりの外」として全部消える。
+  const ra=ta?tomboInkOutside(S.aData,S.aW,S.aH,ta,S.dpi):null, rb=tb?tomboInkOutside(S.bData,S.bW,S.bH,tb,S.dpi):null;
+  S.tomboAutoInfo={a:ta?{x:Math.round(ta.x),y:Math.round(ta.y),w:Math.round(ta.w),h:Math.round(ta.h),inkOut:ra}:null,
+                   b:tb?{x:Math.round(tb.x),y:Math.round(tb.y),w:Math.round(tb.w),h:Math.round(tb.h),inkOut:rb}:null};
   if(!ta||!tb) return null;
+  if(ra>=0.03 || rb>=0.03){ S.tomboAutoInfo.rejected=true; return null; }
+  S.tomboAutoInfo.used=true;
   const acx=ta.x+ta.w/2, acy=ta.y+ta.h/2, bcx=tb.x+tb.w/2, bcy=tb.y+tb.h/2;
   return { offX:Math.round(acx-bcx), offY:Math.round(acy-bcy), aRect:ta };
 }
@@ -2396,6 +2411,7 @@ async function refreshPage(suggestCenter){
     if(S.docA && S.docB) await ensureGlobalText();
 
     // 位置合わせ：起点モード/見開き分割ならボックス(=仕上がり)基準でそろえる
+    S.tomboAutoInfo=null;
     const aligned=applyAlignment(a,b);
     let tomboRect=null;
     if(aligned){
@@ -2981,6 +2997,7 @@ function computeDiff(){
     }
   }
   if(S.diag) S.diag.trim=trimTrust.info;
+  if(S.diag && S.tomboAutoInfo) S.diag.tomboAuto=S.tomboAutoInfo;   // v1.27 画像からのトンボ検出の結果（採否・外側インク率）
 
   textFindings.sort((a,b)=> a.y-b.y);
   // v1.25 粗さは刷版事故に直結するので一覧の先頭に出す
@@ -4969,6 +4986,7 @@ async function loadPageForExport(pg){
   S.bImgRes=(S.resDetect!=="off" && S.docB)?await getImageResLogical(S.docB,S.planB,S.bLogical,S.scale):[];
   let alignedExp=false, tomboRectExp=null;
   if(a&&b){
+    S.tomboAutoInfo=null;
     alignedExp=applyAlignment(a,b);
     if(!alignedExp){   // 起点/見開き(=仕上がり)基準を優先、次にトンボ画像検出（信頼できるBox情報がある時は誤検出回避のため試みない）、不可なら中央
       const auto=currentPairTrimUsable()?null:tryTomboAlign(a,b);
@@ -5202,7 +5220,7 @@ refreshPage=async function(...a){await _refresh(...a);showEmpty();};
   const FEEDBACK_ENDPOINT = "https://script.google.com/macros/s/AKfycbzIU0MdwtePu-JOYjFeajfQ82ZlBR2VrjLDxbTXJjeNu12wHRYt7cZCH6DjGdgRjbw/exec";
   /* ▲▲▲ デプロイ手順は別紙「GAS設定手順」を参照 ▲▲▲ */
 
-  const APP_VERSION = "v1.26";
+  const APP_VERSION = "v1.27";
   const $$ = s => document.querySelector(s);
   const modal=$$("#fbModal");
   let verdict="";
