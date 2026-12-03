@@ -222,6 +222,14 @@
   .pop .pdis{font-size:12px;color:var(--ink-dim)}
   .pop label.chk{display:flex;gap:8px;align-items:center;cursor:pointer;font-weight:700}
   .pop label.chk input{accent-color:var(--acc);margin:0}
+  .platebar{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:6;display:flex;align-items:center;gap:4px;padding:4px 6px;background:var(--panel);border:1px solid var(--line);border-radius:9px;box-shadow:0 2px 10px rgba(0,0,0,.12);max-width:calc(100% - 24px);overflow-x:auto}
+  .platebar button{display:flex;align-items:center;gap:5px;border:1px solid transparent;background:transparent;color:var(--ink-dim);font-size:12px;padding:4px 9px;border-radius:6px;cursor:pointer;white-space:nowrap}
+  .platebar button:hover{border-color:var(--line)}
+  .platebar button.on{background:var(--acc-soft);border-color:var(--acc);color:var(--ink);font-weight:700}
+  .platebar .pd{width:11px;height:11px;border-radius:3px;flex:none}
+  .platebar .sep{width:1px;align-self:stretch;background:var(--line);margin:0 3px}
+  .platebar .src button{font-size:11px;padding:3px 8px}
+  .platebar .src{display:flex;gap:2px}
   .vtags{position:absolute;left:10px;top:10px;z-index:6;display:flex;flex-direction:column;align-items:flex-start;gap:5px;pointer-events:none}
   .vtag{pointer-events:auto;display:inline-flex;align-items:center;gap:7px;font-size:12px;font-weight:700;padding:4px 6px 4px 10px;border-radius:999px;background:var(--panel);border:1.5px solid var(--acc);color:var(--ink);box-shadow:0 2px 8px rgba(0,0,0,.12)}
   .vtag .sw{width:13px;height:13px;border-radius:50%;border:1px solid rgba(0,0,0,.25)}
@@ -458,7 +466,7 @@
 <header>
   <div class="brand">
     <svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="12" r="6.5" fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width="1.6"/></svg>
-    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.38　·　local · no-upload</span></span>
+    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.40　·　local · no-upload</span></span>
   </div>
   <div class="sp"></div>
   <div class="headrow">
@@ -480,6 +488,7 @@
       <button type="button" data-m="cmp">比較</button>
       <button type="button" data-m="before">変換前</button>
       <button type="button" data-m="after" class="on">変換後</button>
+      <button type="button" data-m="plate" title="版ごとに分けて表示します（分版プレビュー）">版</button>
     </div>
     <div class="tsep"></div>
     <div class="grp">
@@ -515,7 +524,7 @@
   <div class="settings collapsed" id="settings">
     <div class="toolsec">
       <div class="secttl">トンボ</div>
-      <div class="secbody"><label><input type="checkbox" id="optMarks" checked>仕上がりの外側のレジストは残す</label></div>
+      <div class="secbody"><label><input type="checkbox" id="optMarks" checked>仕上がりの外側のレジストは残す</label><label><input type="checkbox" id="optShowMarks">残すトンボも、数・場所の送り・枠に出す</label></div>
       <div class="secnote">仕上がりの外に完全に収まっているレジストをトンボとして対象外にします。仕上がりの位置は TrimBox から、TrimBox がないページは四隅のトンボから読み取ります。どちらもないページではすべて置き換えます。</div>
     </div>
     <div class="toolsec">
@@ -563,6 +572,7 @@
         <div class="wipe" id="wipe"></div>
       </div>
       <span class="sidetag" id="tagL">変換前</span><span class="sidetag" id="tagR">変換後</span>
+      <div class="platebar" id="plateBar" hidden></div>
       <div class="peek" id="peek" hidden></div>
       <div class="toast" id="toast" hidden></div>
       <div class="vtags" id="vtags"></div>
@@ -1771,7 +1781,288 @@ q /KPPaperGS gs /KPPaperFm Do Q
   }
   const dgLab = (T, L) => interp1(CAL_RAMP.map(x => x * 100), T.lab, Math.max(0, Math.min(100, L)));
 
-  return { scan, apply, cmykLabel, singlePlate, sameColour, makeChart, readChart, dgEval, dgLab };
+  /* ---- 分版プレビュー ----
+     1ページだけを別のPDFに写し、指定した版（C/M/Y/K・特色）だけをグレーの濃さで描くように書き換える。
+     ・色空間は「その版の網% → グレー」の関数（Type 4）に置き換える。CMYK・グレー・RGB の演算子も同じ色空間に置き換える
+     ・ノセ（オーバープリント）で、その版を持たない描画は不透明度0にして描かない（ヌキの描画は白く抜ける）
+     ・透明効果（乗算など）は近似。元のPDFは変えない */
+  const pvDocs = new Map();
+  const pvLoad = bytes => { if (!pvDocs.has(bytes)) { pvDocs.set(bytes, load(bytes)); while (pvDocs.size > 2) pvDocs.delete(pvDocs.keys().next().value); } return pvDocs.get(bytes); };
+  const PV_IDX = { C: 0, M: 1, Y: 2, K: 3 };
+  // そのページで使われている特色の版（レジスト・プロセス4色の名前は除く）
+  async function pageSpots(bytes, pi) {
+    const doc = await pvLoad(bytes), ctx = doc.context, pg = doc.getPage(pi);
+    const nameOf = x => { x = look(ctx, x); return x instanceof PDFName ? nameStr(x) : ''; };
+    const names = new Set(), seen = new Set();
+    const addCS = (v, d = 0) => {
+      v = look(ctx, v); if (!(v instanceof PDFArray) || !v.size() || d > 5) return;
+      const fam = nameOf(v.get(0));
+      if (fam === 'Separation') names.add(nameOf(v.get(1)));
+      else if (fam === 'DeviceN') { const ns = look(ctx, v.get(1)); if (ns instanceof PDFArray) ns.asArray().forEach(x => names.add(nameOf(x))); }
+      else if (fam === 'Indexed' || fam === 'Pattern') addCS(v.get(1), d + 1);
+    };
+    const once = v => { if (!(v instanceof PDFRef)) return true; const k = v.toString(); if (seen.has(k)) return false; seen.add(k); return true; };
+    const walk = (res, d = 0) => {
+      res = look(ctx, res); if (!(res instanceof PDFDict) || d > 10) return;
+      const sub = k => { const v = look(ctx, res.get(N(k))); return v instanceof PDFDict ? [...v.entries()].map(e => e[1]) : []; };
+      sub('ColorSpace').forEach(v => addCS(v));
+      for (const v of sub('Shading')) { const s = look(ctx, v), sd = s instanceof PDFStream ? s.dict : s; if (sd instanceof PDFDict) addCS(sd.get(N('ColorSpace'))); }
+      for (const v of sub('Pattern')) { if (!once(v)) continue; const p = look(ctx, v), pd = p instanceof PDFStream ? p.dict : p; if (!(pd instanceof PDFDict)) continue; const sh = look(ctx, pd.get(N('Shading'))); if (sh) { const sd = sh instanceof PDFStream ? sh.dict : sh; if (sd instanceof PDFDict) addCS(sd.get(N('ColorSpace'))); } walk(pd.get(N('Resources')), d + 1); }
+      for (const v of sub('XObject')) { if (!once(v)) continue; const x = look(ctx, v); if (!(x instanceof PDFStream)) continue; addCS(x.dict.get(N('ColorSpace'))); if (nameOf(x.dict.get(N('Subtype'))) === 'Form') walk(x.dict.get(N('Resources')), d + 1); }
+    };
+    const rh = inheritedOwned(ctx, pg.node, pg.ref, 'Resources'); if (rh) walk(rh.v);
+    return [...names].filter(n => n && !['All', 'None', 'Cyan', 'Magenta', 'Yellow', 'Black'].includes(n)).map(n => ({ name: n, label: nameLabel(n) }));
+  }
+  async function plateView(bytes, pi, plate) {
+    const pvDoc = await pvLoad(bytes);
+    const out = await PDFDocument.create({ updateMetadata: false });
+    const [pg] = await out.copyPages(pvDoc, [pi]);
+    out.addPage(pg);
+    const ctx = out.context, node = pg.node;
+    node.delete(N('Annots'));
+    const isSpot = plate.startsWith('S:'), spot = isSpot ? plate.slice(2) : null, pidx = PV_IDX[plate];
+    const hit = n => n === 'All' || (isSpot ? n === spot : PROC[n] === pidx);
+    const nameOf = x => { x = look(ctx, x); return x instanceof PDFName ? nameStr(x) : ''; };
+    const fnRef = (n, code) => ctx.register(ctx.stream(code, { FunctionType: 4, Domain: Array.from({ length: n * 2 }, (_, i) => i % 2), Range: [0, 1] }));
+    const keepCode = (n, i) => `{ ${'pop '.repeat(n - 1 - i)}${'exch pop '.repeat(i)}1 exch sub }`;
+    const whiteCode = n => `{ ${'pop '.repeat(n)}1 }`;
+    const devN = (n, code) => ctx.register(ctx.obj(['DeviceN', Array.from({ length: n }, (_, i) => 'KPV' + i), 'DeviceGray', fnRef(n, code)]));
+    const sep = code => ctx.register(ctx.obj(['Separation', 'KPV', 'DeviceGray', fnRef(1, code)]));
+    const made = new Map(), mk = (k, f) => { if (!made.has(k)) made.set(k, f()); return made.get(k); };
+    const csCMYK = () => mk('cmyk', () => devN(4, isSpot ? whiteCode(4) : keepCode(4, pidx)));
+    const csGray = () => mk('gray', () => sep(plate === 'K' ? '{ }' : '{ pop 1 }'));
+    // RGB はRIPで分解される前提の目安：K＝1−最大値、C/M/Y＝最大値との差
+    const rgbCode = () => {
+      const mx = '3 copy 2 copy lt {exch} if pop 2 copy lt {exch} if pop ';
+      if (isSpot) return whiteCode(3);
+      if (plate === 'K') return `{ ${mx}4 1 roll pop pop pop }`;
+      if (plate === 'C') return `{ ${mx}4 1 roll pop pop exch sub 1 add }`;
+      if (plate === 'M') return `{ ${mx}4 1 roll pop exch pop exch sub 1 add }`;
+      return `{ ${mx}4 1 roll exch pop exch pop exch sub 1 add }`;
+    };
+    const csRGB = () => mk('rgb', () => devN(3, rgbCode()));
+    // 元の色空間 → 置き換える色空間（null は変えない）
+    const pcs = (v, d = 0) => {
+      v = look(ctx, v); if (d > 5) return null;
+      if (v instanceof PDFName) { const s = nameStr(v); return s === 'DeviceCMYK' || s === 'CMYK' ? csCMYK() : s === 'DeviceGray' || s === 'G' || s === 'CalGray' ? csGray() : s === 'DeviceRGB' || s === 'RGB' ? csRGB() : null; }
+      if (!(v instanceof PDFArray) || !v.size()) return null;
+      const fam = nameOf(v.get(0));
+      if (fam === 'Separation') { const h = hit(nameOf(v.get(1))); return mk('sep' + h, () => sep(h ? '{ 1 exch sub }' : '{ pop 1 }')); }
+      if (fam === 'DeviceN') { const ns = look(ctx, v.get(1)); if (!(ns instanceof PDFArray)) return null; const a = ns.asArray().map(nameOf), i = a.findIndex(hit); return mk('dn' + a.length + ':' + i, () => devN(a.length, i >= 0 ? keepCode(a.length, i) : whiteCode(a.length))); }
+      if (fam === 'ICCBased') { const s = look(ctx, v.get(1)); const n = s instanceof PDFStream ? num(ctx, s.dict.get(N('N'))) : NaN; return n === 4 ? csCMYK() : n === 1 ? csGray() : n === 3 ? csRGB() : null; }
+      if (fam === 'CalGray') return csGray();
+      if (fam === 'CalRGB') return csRGB();
+      if (fam === 'Indexed' && v.size() >= 4) { const b = pcs(v.get(1), d + 1); return b ? ctx.obj(['Indexed', b, v.get(2), v.get(3)]) : null; }
+      if (fam === 'Pattern' && v.size() > 1) { const b = pcs(v.get(1), d + 1); return b ? ctx.obj(['Pattern', b]) : null; }
+      return null;
+    };
+    // ノセの判定用：その色空間がこの版をどう塗るか（all=塗る, never=持たない, cmyk/gray=値による, pat=パターン）
+    const kindOf = (v, d = 0) => {
+      v = look(ctx, v);
+      if (v instanceof PDFName) { const s = nameStr(v); return s === 'DeviceCMYK' || s === 'CMYK' ? 'cmyk' : s === 'DeviceGray' || s === 'G' || s === 'CalGray' ? 'gray' : s === 'Pattern' ? 'pat' : 'all'; }
+      if (!(v instanceof PDFArray) || !v.size() || d > 5) return 'all';
+      const fam = nameOf(v.get(0));
+      if (fam === 'Separation') return hit(nameOf(v.get(1))) ? 'all' : 'never';
+      if (fam === 'DeviceN') { const ns = look(ctx, v.get(1)); return ns instanceof PDFArray && ns.asArray().map(nameOf).some(hit) ? 'all' : 'never'; }
+      if (fam === 'ICCBased') { const s = look(ctx, v.get(1)); const n = s instanceof PDFStream ? num(ctx, s.dict.get(N('N'))) : NaN; return n === 4 ? 'cmyk' : n === 1 ? 'gray' : 'all'; }
+      if (fam === 'CalGray') return 'gray';
+      if (fam === 'Indexed') return kindOf(v.get(1), d + 1) === 'never' ? 'never' : 'all';
+      if (fam === 'Pattern') return 'pat';
+      return 'all';
+    };
+    const skipOf = (c, op, opm) => {
+      if (!op || !c) return false;
+      if (c.kind === 'never') return true;
+      if (c.kind === 'cmyk') return isSpot || (opm === 1 && c.vals && c.vals.length === 4 && Math.abs(parseFloat(c.vals[pidx]) || 0) < 1e-6);
+      if (c.kind === 'gray') return plate !== 'K';
+      return false;
+    };
+    const dictOf = (parent, key) => { let v = parent.get(N(key)); const d = look(ctx, v); if (d instanceof PDFDict) return d; const nd = ctx.obj({}); parent.set(N(key), nd); return nd; };
+    // リソースの準備（共有されているものは1回だけ）：色空間・画像・シェーディング・パターンを置き換え、元の種類を覚えておく
+    const resInfo = new Map(), doneObj = new Set();
+    const prep = res => {
+      if (resInfo.has(res)) return resInfo.get(res);
+      const info = { cs: new Map(), img: new Map(), sh: new Map(), res };
+      resInfo.set(res, info);
+      const csd = look(ctx, res.get(N('ColorSpace')));
+      if (csd instanceof PDFDict) for (const [k, v] of csd.entries()) { const nm = k.asString().slice(1); info.cs.set(nm, kindOf(v)); const r = pcs(v); if (r) csd.set(k, r); }
+      const shd = look(ctx, res.get(N('Shading')));
+      if (shd instanceof PDFDict) for (const [k, v] of shd.entries()) { const s = look(ctx, v); const sd = s instanceof PDFStream ? s.dict : s; if (!(sd instanceof PDFDict)) continue; info.sh.set(k.asString().slice(1), kindOf(sd.get(N('ColorSpace')))); fixShading(v); }
+      const pd = look(ctx, res.get(N('Pattern')));
+      if (pd instanceof PDFDict) for (const [, v] of pd.entries()) {
+        const key = v instanceof PDFRef ? v.toString() : null; if (key && doneObj.has(key)) continue; if (key) doneObj.add(key);
+        const p = look(ctx, v); const pdict = p instanceof PDFStream ? p.dict : p; if (!(pdict instanceof PDFDict)) continue;
+        if (num(ctx, pdict.get(N('PatternType'))) === 2) { const sh = pdict.get(N('Shading')); if (sh) fixShading(sh); }
+        else if (p instanceof PDFStream && v instanceof PDFRef) rewriteForm(v, p, null);
+      }
+      const xo = look(ctx, res.get(N('XObject')));
+      if (xo instanceof PDFDict) for (const [k, v] of xo.entries()) {
+        const x = look(ctx, v); if (!(x instanceof PDFStream)) continue;
+        const sub = nameOf(x.dict.get(N('Subtype')));
+        if (sub === 'Image') {
+          const mask = String(look(ctx, x.dict.get(N('ImageMask')))) === 'true';
+          const cs = x.dict.get(N('ColorSpace'));
+          info.img.set(k.asString().slice(1), mask ? 'mask' : cs ? kindOf(cs) : 'all');
+          const key = v instanceof PDFRef ? v.toString() : null;
+          if (!mask && cs && !(key && doneObj.has(key))) { if (key) doneObj.add(key); const r = pcs(cs); if (r) x.dict.set(N('ColorSpace'), r); }
+        }
+      }
+      return info;
+    };
+    const fixShading = v => {
+      const key = v instanceof PDFRef ? v.toString() : null; if (key && doneObj.has(key)) return; if (key) doneObj.add(key);
+      const s = look(ctx, v); const sd = s instanceof PDFStream ? s.dict : s; if (!(sd instanceof PDFDict)) return;
+      const r = pcs(sd.get(N('ColorSpace'))); if (r) sd.set(N('ColorSpace'), r);
+      sd.delete(N('Background'));
+    };
+    const gsName = (res, which, v) => {
+      const nm = `KP${which}${String(Math.round(v * 1000))}`;
+      const d = dictOf(res, 'ExtGState'); if (!d.get(N(nm))) d.set(N(nm), ctx.obj(which === 'f' ? { ca: v } : { CA: v }));
+      return nm;
+    };
+    const csName = (res, kind) => { const d = dictOf(res, 'ColorSpace'), nm = 'KPV' + kind; if (!d.get(N(nm))) d.set(N(nm), kind === 'cmyk' ? csCMYK() : kind === 'gray' ? csGray() : csRGB()); return nm; };
+    const decode = s => decodeStream(s);
+    const formsDone = new Set();
+    function rewriteForm(ref, obj, st0) {
+      const key = ref.toString(); if (formsDone.has(key)) return; formsDone.add(key);
+      let res = look(ctx, obj.dict.get(N('Resources')));
+      if (!(res instanceof PDFDict)) { res = ctx.obj({}); obj.dict.set(N('Resources'), res); }
+      const nb = rewrite(decode(obj), res, st0);
+      const d = obj.dict.clone(ctx); d.delete(N('Filter')); d.delete(N('DecodeParms')); d.delete(N('Length'));
+      ctx.assign(ref, PDFRawStream.of(d, nb));
+    }
+    function rewrite(bytes, res, st0) {
+      const info = prep(res), L = new Lexer(bytes), edits = [];
+      const csdict = look(ctx, res.get(N('ColorSpace')));
+      const gsd = look(ctx, res.get(N('ExtGState'))), xod = look(ctx, res.get(N('XObject')));
+      let st = st0 ? { ...st0, f: { ...st0.f }, s: { ...st0.s } } : { f: { kind: 'gray' }, s: { kind: 'gray' }, opF: false, opS: false, opm: 0, ca: 1, CA: 1, aF: false, aS: false, tr: 0 };
+      if (st0) { st.aF = false; st.aS = false; }
+      const stack = []; const ops = []; let open = 0, pathStart = null;
+      const devKind = n => n === '/DeviceCMYK' || n === '/CMYK' ? 'cmyk' : n === '/DeviceGray' || n === '/G' ? 'gray' : n === '/DeviceRGB' || n === '/RGB' ? 'rgb' : null;
+      const kindByName = raw => { const dk = devKind(raw); if (dk) return dk === 'rgb' ? 'all' : dk; if (raw === '/Pattern') return 'pat'; const k = info.cs.get(raw.slice(1)); return k || 'all'; };
+      const alpha = (needF, needS) => {
+        let s = '';
+        const wantF = skipOf(st.f, st.opF, st.opm) && needF, wantS = skipOf(st.s, st.opS, st.opm) && needS;
+        if (needF && wantF !== st.aF) { s += `/${gsName(res, 'f', wantF ? 0 : st.ca)} gs `; st.aF = wantF; }
+        if (needS && wantS !== st.aS) { s += `/${gsName(res, 's', wantS ? 0 : st.CA)} gs `; st.aS = wantS; }
+        return s;
+      };
+      const unskip = () => { let s = ''; if (st.aF) { s += `/${gsName(res, 'f', st.ca)} gs `; st.aF = false; } if (st.aS) { s += `/${gsName(res, 's', st.CA)} gs `; st.aS = false; } return s; };
+      const ins = (pos, txt) => { if (txt) edits.push({ s: pos, e: pos, txt }); };
+      for (;;) {
+        const tk = L.next(); if (!tk) break;
+        if (tk.t === 'arrS' || tk.t === 'dictS') { ops.push(tk); open++; continue; }
+        if (tk.t === 'arrE' || tk.t === 'dictE') {
+          const want = tk.t === 'arrE' ? 'arrS' : 'dictS'; let i = ops.length - 1;
+          while (i >= 0 && ops[i].t !== want) i--; if (i < 0) continue;
+          const items = ops.splice(i); const s0 = items.shift(); open--;
+          ops.push({ t: tk.t === 'arrE' ? 'arr' : 'dict', s: s0.s, e: tk.e, items }); continue;
+        }
+        if (tk.t === 'junk') continue;
+        if (tk.t !== 'kw' || open > 0 || tk.v === 'true' || tk.v === 'false' || tk.v === 'null') { ops.push(tk); continue; }
+        const o = tk.v, a = ops.splice(0), first = a.length ? a[0].s : tk.s;
+        const vals = () => a.filter(x => x.t === 'num').map(x => x.v);
+        const fill = 'fFbB'.includes(o[0]) || o === 'f*';
+        switch (o) {
+          case 'q': stack.push({ ...st, f: { ...st.f }, s: { ...st.s } }); break;
+          case 'Q': if (stack.length) st = stack.pop(); break;
+          case 'gs': {
+            const g = a[0] && a[0].t === 'name' && gsd instanceof PDFDict ? look(ctx, gsd.get(N(a[0].v.slice(1)))) : null;
+            if (g instanceof PDFDict) {
+              const bool = k => { const v = look(ctx, g.get(N(k))); return v === undefined ? undefined : String(v) === 'true'; };
+              const OP = bool('OP'), op = bool('op');
+              if (OP !== undefined) { st.opS = OP; st.opF = op !== undefined ? op : OP; } else if (op !== undefined) st.opF = op;
+              const opm = num(ctx, g.get(N('OPM'))); if (!isNaN(opm)) st.opm = opm;
+              const ca = num(ctx, g.get(N('ca'))), CA = num(ctx, g.get(N('CA')));
+              if (!isNaN(ca)) { st.ca = ca; st.aF = false; } if (!isNaN(CA)) { st.CA = CA; st.aS = false; }
+            }
+            break;
+          }
+          case 'cs': case 'CS': {
+            const which = o === 'cs' ? 'f' : 's';
+            if (a[0] && a[0].t === 'name') {
+              const raw = a[0].v, dk = devKind(raw);
+              st[which] = { kind: kindByName(raw), vals: dk === 'cmyk' ? ['0', '0', '0', '1'] : null };
+              if (dk) edits.push({ s: a[0].s, e: a[0].e, txt: '/' + csName(res, dk) });
+            }
+            break;
+          }
+          case 'sc': case 'scn': case 'SC': case 'SCN': { const w = o[0] === 's' ? 'f' : 's'; if (st[w].kind === 'cmyk') st[w] = { ...st[w], vals: vals() }; break; }
+          case 'k': case 'K': case 'g': case 'G': case 'rg': case 'RG': {
+            const w = o === o.toLowerCase() ? 'f' : 's', dk = o.toLowerCase() === 'k' ? 'cmyk' : o.toLowerCase() === 'g' ? 'gray' : 'rgb';
+            const v = vals();
+            st[w] = { kind: dk === 'rgb' ? 'all' : dk, vals: dk === 'cmyk' ? v : null };
+            edits.push({ s: first, e: tk.e, txt: `/${csName(res, dk)} ${w === 'f' ? 'cs' : 'CS'} ${v.join(' ')} ${w === 'f' ? 'sc' : 'SC'}` });
+            break;
+          }
+          case 'Tr': st.tr = parseFloat(vals()[0]) || 0; break;
+          case 'm': case 're': if (pathStart === null) pathStart = first; break;
+          case 'l': case 'c': case 'v': case 'y': case 'h': if (pathStart === null) pathStart = first; break;
+          case 'S': case 's': case 'f': case 'F': case 'f*': case 'B': case 'B*': case 'b': case 'b*': {
+            const useS = /^(S|s|B|B\*|b|b\*)$/.test(o), useF = !/^[Ss]$/.test(o);
+            ins(pathStart ?? first, alpha(useF, useS)); pathStart = null; break;
+          }
+          case 'n': pathStart = null; break;
+          case 'Tj': case 'TJ': case "'": case '"': {
+            const m = st.tr % 4; ins(first, alpha([0, 2].includes(m), [1, 2].includes(m))); break;
+          }
+          case 'sh': {
+            const k = a[0] && a[0].t === 'name' ? info.sh.get(a[0].v.slice(1)) : 'all';
+            const save = st.f; st.f = { kind: k || 'all' }; ins(first, alpha(true, false)); st.f = save; break;
+          }
+          case 'Do': {
+            if (!(a[0] && a[0].t === 'name')) break;
+            const nm = a[0].v.slice(1), ik = info.img.get(nm);
+            if (ik) { if (ik === 'mask') ins(first, alpha(true, false)); else { const save = st.f; st.f = { kind: ik }; ins(first, alpha(true, false)); st.f = save; } break; }
+            ins(first, unskip());
+            const raw = xod instanceof PDFDict ? xod.get(N(nm)) : null, x = look(ctx, raw);
+            if (raw instanceof PDFRef && x instanceof PDFStream && nameOf(x.dict.get(N('Subtype'))) === 'Form') rewriteForm(raw, x, st);
+            break;
+          }
+          case 'BI': {
+            const parts = []; let t2;
+            while ((t2 = L.next()) && !(t2.t === 'kw' && t2.v === 'ID')) parts.push(t2);
+            if (!t2) break;
+            let p = t2.e + 1; const b = bytes;
+            while (p < b.length - 1 && !(b[p] === 69 && b[p + 1] === 73 && WS[b[p - 1]] && (p + 2 >= b.length || WS[b[p + 2]] || DL[b[p + 2]]))) p++;
+            L.p = Math.min(b.length, p + 2);
+            let mask = false, csTok = null;
+            for (let i = 0; i < parts.length - 1; i++) {
+              if (parts[i].t === 'name' && (parts[i].v === '/IM' || parts[i].v === '/ImageMask') && parts[i + 1].v === 'true') mask = true;
+              if (parts[i].t === 'name' && (parts[i].v === '/CS' || parts[i].v === '/ColorSpace') && parts[i + 1].t === 'name') csTok = parts[i + 1];
+            }
+            if (mask) ins(tk.s, alpha(true, false));
+            else if (csTok) {
+              const dk = devKind(csTok.v);
+              const save = st.f; st.f = { kind: kindByName(csTok.v) }; ins(tk.s, alpha(true, false)); st.f = save;
+              if (dk) edits.push({ s: csTok.s, e: csTok.e, txt: '/' + csName(res, dk) });
+            }
+            break;
+          }
+        }
+      }
+      if (!edits.length) return bytes;
+      edits.sort((x, y) => x.s - y.s || x.e - y.e);
+      const parts = []; let p = 0;
+      for (const e of edits) { if (e.s < p) continue; parts.push(bytes.subarray(p, e.s), enc(' ' + e.txt + ' ')); p = e.e; }
+      parts.push(bytes.subarray(p));
+      let n = 0; parts.forEach(u => n += u.length); const r = new Uint8Array(n); let o2 = 0; parts.forEach(u => { r.set(u, o2); o2 += u.length; });
+      return r;
+    }
+    // ページ本体
+    let res = look(ctx, node.get(N('Resources')));
+    if (!(res instanceof PDFDict)) { res = ctx.obj({}); node.set(N('Resources'), res); }
+    const c = look(ctx, node.get(N('Contents')));
+    const list = c instanceof PDFArray ? c.asArray().map(r => look(ctx, r)) : c ? [c] : [];
+    const chunks = list.filter(s => s instanceof PDFStream).map(decode);
+    let len = 0; chunks.forEach(u => len += u.length + 1);
+    const all = new Uint8Array(len); let off = 0; chunks.forEach(u => { all.set(u, off); off += u.length; all[off++] = 10; });
+    const nb = rewrite(all, res, null);
+    node.set(N('Contents'), ctx.register(ctx.stream(nb)));
+    return await out.save({ useObjectStreams: false, addDefaultPage: false });
+  }
+
+  return { scan, apply, plateView, pageSpots, cmykLabel, singlePlate, sameColour, makeChart, readChart, dgEval, dgLab };
 }
 
 /* ===== カラーブック読み込み（Adobe .acb / .ase） ===== */
@@ -1838,7 +2129,7 @@ const core = makeHanshokuCore(PDFLib);
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const APP_VERSION = 'v1.38';
+const APP_VERSION = 'v1.40';
 const S = { tabs: [], active: -1, ui: new Map(), opts: { excludeMarks: true, exact: false, dgId: 'std15', legend: false, outOn: false }, paper: { on: false, mode: 'rgb', rgb: [239, 233, 220], cmyk: [0, 2, 8, 0], spot: '', spotAlt: [0, 0, 0, 0] }, libs: [], dg: [], mode: 'after', wipe: 0.5, showBox: true, peek: true, listView: 'src', selRes: null, selKey: null, nextId: 1, bulkMode: false, warnOnly: false, bulk: new Set(), bulkUI: { mode: 'K', spotName: '', spotAlt: [0, 0, 0, 100], cmyk: [0, 0, 0, 100] }, spot: false };
 const T = () => S.tabs[S.active] || null;
 window.KENPAN_HAS_WORK = () => S.tabs.length > 0;
@@ -2005,7 +2296,7 @@ function closeTab(i) {
 function resetAll() {
   for (const t of S.tabs) for (const k in t.docs) if (t.docs[k]) t.docs[k].destroy();
   S.tabs = []; S.active = -1; S.ui = new Map(); S.opts.legend = false; S.opts.outOn = false; S.outFocus = null; S.selKey = null; S.selRes = null; S.listView = 'src'; S.bulk.clear(); S.bulkMode = false; selRegion = null; renderBulk(); HIST.length = 0; updHist();
-  $('drop').style.display = ''; stage.style.display = 'none'; $('vbar').hidden = true; $('jobtabs').hidden = true;
+  $('drop').style.display = ''; stage.style.display = 'none'; $('vbar').hidden = true; $('jobtabs').hidden = true; $('plateBar').hidden = true; PV.cache.clear(); PV.spots.clear();
   $('pagelist').innerHTML = '<div class="plempty">PDFを読み込むと、置き換える箇所のあるページが並びます。</div>';
   $('inkWrap').innerHTML = '<div class="selempty">PDFを読み込むと、ここに色が並びます。</div>';
   $('inkHint').textContent = ''; renderSel(); renderSum(); renderCounts(); $('saveBtn').disabled = true; $('saveAll').hidden = true; $('pgTotal').textContent = '/ –'; renderOutPop();
@@ -2139,7 +2430,7 @@ async function recompute(t) {
   if (t.res.output) t.docs.out = await openDoc(t.res.output);
   t.dirty = false; t.cache.clear(); computeWarn(t); progress();
   t.saved = false;
-  if (t === T()) { $('saveBtn').disabled = !t.res.output; renderSum(); renderOutPop(); }
+  if (t === T()) { $('saveBtn').disabled = !t.res.output; renderSum(); renderOutPop(); if (S.mode === 'plate') renderPlateBar(); }
   return id;
 }
 
@@ -2205,6 +2496,9 @@ function statusOf(r) {
   return 'conv';
 }
 const regsOf = key => (T() && T().regions.get(key)) || [];
+// 残すトンボ（仕上がりの外のレジスト）は、ふだんは数・送り・枠に出さない（詳細設定で表示できる）
+const hiddenMark = r => r.key === 'sep:All' && S.opts.excludeMarks && !S.opts.showMarks && !!r.mark;
+const visRegsOf = key => regsOf(key).filter(r => !hiddenMark(r));
 const isWarn = r => statusOf(r) === 'conv' && r.warn && r.warn.size > 0;
 const PROC1 = { Cyan: 'C', Magenta: 'M', Yellow: 'Y', Black: 'K' };
 function platesKey(key) {
@@ -2419,7 +2713,7 @@ function renderInks() {
   if (regiInk && regiN && !S.bulkMode && S.ui.get(regiInk.key).mode === 'keep') h += `<div class="suggest"><span>⚠ <b>レジストレーション</b>が ${regiN}カ所 使われています</span><button type="button" class="btn primary" id="regiFix" title="本文でいちばん多く使われている色に合わせます。本文の色を置き換えると、レジストもいっしょに変わります">本文の色（${esc(mainTarget().label)}）にする</button></div>`;
   if (!changeable.length) {} else if (!S.bulkMode && changeable.length > 1) h += `<button class="bulkline" type="button" id="bulkStart" title="選んだ色をまとめて同じ置き換え先にします（網%はそれぞれ引き継ぎます）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>複数の色をまとめて置き換える<small>網%は引き継ぎ</small></button>`;
   sc.inks.forEach((ink, idx) => {
-    const regs = regsOf(ink.key), cur = S.selKey === ink.key && selRegion ? regs.indexOf(selRegion) : -1;
+    const regs = visRegsOf(ink.key), cur = S.selKey === ink.key && selRegion ? regs.indexOf(selRegion) : -1;
     const cnt = cur >= 0 ? `${cur + 1} / ${regs.length}` : `${regs.length}カ所`;
     const wn = ink.type !== 'fixed' ? warnCount(ink.key) : 0;
     const go = `${wn ? `<button class="warnbadge" type="button" title="ノセ・透明が設定されていて、置き換えで見た目が変わる可能性がある場所">⚠ 注意 ${wn}</button>` : ''}<span class="cnt">${cnt}</span><button class="go" type="button" title="この色の場所を順に表示（押すたびに次へ）">${cur >= 0 ? '次の場所 ▶' : '場所を見る ▶'}</button>`;
@@ -2478,7 +2772,7 @@ function tgLabel(key) {
   if (u.mode === 'main') return `本文の色（${mainTarget().label}）`;
   return { keep: 'そのまま', none: '印刷しない（消す）', K: 'K版1色', C: 'C版1色', M: 'M版1色', Y: 'Y版1色', spot: `特色「${(u.spotName || '').trim() || '名前未入力'}」`, cmyk: `CMYK（${core.cmykLabel(u.cmyk.map(Number))}）` }[u.mode] || u.mode;
 }
-function convCounts(key) { let c = 0, k = 0; for (const r of regsOf(key)) { const s = statusOf(r); if (s === 'conv') c++; else if (s === 'keep' || s === 'skip') k++; } return { c, k }; }
+function convCounts(key) { let c = 0, k = 0; for (const r of visRegsOf(key)) { const s = statusOf(r); if (s === 'conv') c++; else if (s === 'keep' || s === 'skip') k++; } return { c, k }; }
 function changeMsg(keys, sameNames) {
   const conv = keys.filter(k => convCounts(k).c), n = conv.reduce((a, k) => a + convCounts(k).c, 0);
   let s = '';
@@ -2628,8 +2922,8 @@ function renderBulk() {
 function cmykInputs(f, v) { return ['C', 'M', 'Y', 'K'].map((l, i) => `<label>${l}<input type="number" min="0" max="100" step="1" data-f="${f}" data-k="${i}" value="${v[i]}"></label>`).join(''); }
 function navList() {
   const t = T(); if (!t) return [];
-  if (S.selKey) return S.warnOnly ? regsOf(S.selKey).filter(isWarn) : regsOf(S.selKey);
-  if (S.selRes) { const all = []; for (const regs of t.regions.values()) for (const r of regs) if (inFilt(r)) all.push(r); return all.sort(cmpReg); }
+  if (S.selKey) return S.warnOnly ? visRegsOf(S.selKey).filter(isWarn) : visRegsOf(S.selKey);
+  if (S.selRes) { const all = []; for (const regs of t.regions.values()) for (const r of regs) if (inFilt(r) && !hiddenMark(r)) all.push(r); return all.sort(cmpReg); }
   const all = []; for (const regs of t.regions.values()) for (const r of regs) if (S.warnOnly ? isWarn(r) : statusOf(r) === 'conv') all.push(r);
   return all.sort(cmpReg);
 }
@@ -2643,7 +2937,7 @@ async function navTo(i) {
 function renderList() {
   const t = T(); const el = $('pagelist'); el.innerHTML = '';
   const cnt = Array.from({ length: t.n }, () => ({ c: 0, k: 0 }));
-  for (const [key, regs] of t.regions) for (const r of regs) { const s = statusOf(r); if (s === 'conv') { cnt[r.page].c++; if (isWarn(r)) cnt[r.page].w = 1; } else if (s === 'keep' || s === 'skip') cnt[r.page].k++; }
+  for (const [key, regs] of t.regions) for (const r of regs) { if (hiddenMark(r)) continue; const s = statusOf(r); if (s === 'conv') { cnt[r.page].c++; if (isWarn(r)) cnt[r.page].w = 1; } else if (s === 'keep' || s === 'skip') cnt[r.page].k++; }
   for (let i = 0; i < t.n; i++) {
     const c = cnt[i];
     const d = document.createElement('div');
@@ -2755,6 +3049,44 @@ async function getSet(t, i, scale) {
   return t.cache.get(key);
 }
 
+/* ---- 分版プレビュー（版ごとの表示） ---- */
+// 版の画像は「変換後」（置き換えがなければ元のPDF）または「変換前」から作る。ページ・倍率・版ごとに少しだけ覚えておく
+const PV = { plate: 'K', src: 'after', cache: new Map(), spots: new Map() };
+const bid = (() => { const m = new WeakMap(); let n = 0; return b => { if (!m.has(b)) m.set(b, ++n); return m.get(b); }; })();
+const pvBytes = t => PV.src === 'before' || !t.res || !t.res.output ? t.bytes : t.res.output;
+async function getPlate(t, i, scale) {
+  const bytes = pvBytes(t), key = `${bid(bytes)}|${PV.plate}|${i}|${scale}`;
+  if (!PV.cache.has(key)) {
+    PV.cache.set(key, (async () => {
+      progress('版を描画しています…');
+      try {
+        const pdf = await core.plateView(bytes, i, PV.plate);
+        const doc = await openDoc(pdf);
+        try { return await renderDoc(doc, 0, scale); } finally { doc.destroy(); }
+      } catch (e) { console.error(e); PV.cache.delete(key); showToast('この版を表示できませんでした：' + (e.message || e)); return null; }
+    })());
+    while (PV.cache.size > 8) PV.cache.delete(PV.cache.keys().next().value);
+  }
+  return PV.cache.get(key);
+}
+const PLATE_RGB = { C: '#00a0e9', M: '#e4007f', Y: '#e6d200', K: '#231815' };
+async function renderPlateBar() {
+  const el = $('plateBar'), t = T();
+  if (S.mode !== 'plate' || !t) { el.hidden = true; return; }
+  const bytes = pvBytes(t), sk = `${bid(bytes)}|${t.cur}`;
+  if (!PV.spots.has(sk)) { try { PV.spots.set(sk, await core.pageSpots(bytes, t.cur)); } catch (e) { PV.spots.set(sk, []); } }
+  const spots = PV.spots.get(sk) || [];
+  if (PV.plate.startsWith('S:') && !spots.some(s => 'S:' + s.name === PV.plate)) PV.plate = 'K';
+  const b = (id, label, col) => `<button type="button" data-p="${esc(id)}"${PV.plate === id ? ' class="on"' : ''}><span class="pd" style="background:${col}"></span>${esc(label)}</button>`;
+  let h = ['C', 'M', 'Y', 'K'].map(p => b(p, p + '版', PLATE_RGB[p])).join('');
+  if (spots.length) h += '<span class="sep"></span>' + spots.map(s => b('S:' + s.name, s.label, '#7a5bb5')).join('');
+  const hasOut = !!(t.res && t.res.output);
+  h += `<span class="sep"></span><span class="src"><button type="button" data-s="before"${PV.src === 'before' || !hasOut ? ' class="on"' : ''}>変換前</button><button type="button" data-s="after"${PV.src === 'after' && hasOut ? ' class="on"' : ''}${hasOut ? '' : ' disabled title="置き換え先を選ぶと見られます"'}>変換後</button></span>`;
+  el.innerHTML = h; el.hidden = false;
+  el.querySelectorAll('button[data-p]').forEach(x => x.onclick = () => { PV.plate = x.dataset.p; renderPlateBar(); draw(true); });
+  el.querySelectorAll('button[data-s]').forEach(x => x.onclick = () => { if (x.disabled) return; PV.src = x.dataset.s; renderPlateBar(); draw(true); });
+}
+
 /* ---- viewer ---- */
 let zoom = 1, fit = 1, renderedZoom = 1, panX = 0, panY = 0, pgW = 0, pgH = 0, reqId = 0, lastSet = null;
 const dpr = () => window.devicePixelRatio || 1;
@@ -2788,6 +3120,7 @@ async function gotoPage(i, resetZoom, keepView) {
   $('pgInput').value = i + 1;
   document.querySelectorAll('.plitem').forEach((el, k) => el.classList.toggle('active', k === i));
   const act = document.querySelector('.plitem.active'); if (act && act.scrollIntoView) act.scrollIntoView({ block: 'nearest' });
+  if (S.mode === 'plate') await renderPlateBar();
   await draw(true);
   if (reset) { centerView(); applyView(); }
   renderSel();
@@ -2799,7 +3132,12 @@ async function draw(force) {
   const scale = Math.min(fit * want * dpr(), 6000 / Math.max(pgW, pgH));
   const id = ++reqId;
   if (!t.cache.has(`${t.cur}|${scale}`)) progress('描画しています…');
-  const set = await getSet(t, t.cur, scale);
+  let set = await getSet(t, t.cur, scale);
+  if (S.mode === 'plate') {
+    const pc = await getPlate(t, t.cur, scale);
+    if (id !== reqId) return;
+    set = { ...set, rawP: pc };
+  }
   progress();
   if (id !== reqId) return;
   renderedZoom = want; paint(set);
@@ -2818,8 +3156,9 @@ function drawPaper(cv, src, scale) {
 }
 function paint(set) {
   if (set) lastSet = set; set = lastSet; if (!set) return;
-  const cvA = $('cvA'), cvB = $('cvB'), src = S.mode === 'after' ? set.rawA : set.rawB;
-  cvA.width = src.width; cvA.height = src.height; drawPaper(cvA, src, set.scale);
+  const cvA = $('cvA'), cvB = $('cvB'), src = S.mode === 'plate' && set.rawP ? set.rawP : S.mode === 'after' ? set.rawA : set.rawB;
+  cvA.width = src.width; cvA.height = src.height;
+  if (S.mode === 'plate') cvA.getContext('2d').drawImage(src, 0, 0); else drawPaper(cvA, src, set.scale);
   if (S.mode === 'cmp') { cvB.style.display = 'block'; cvB.width = set.rawA.width; cvB.height = set.rawA.height; drawPaper(cvB, set.rawA, set.scale); }
   else cvB.style.display = 'none';
   updateWipe();
@@ -2841,6 +3180,7 @@ function drawOverlay() {
   const keys = S.selKey ? [S.selKey] : [...t.regions.keys()], F = S.selKey || S.selRes;
   for (const key of keys) for (const r of t.regions.get(key) || []) {
     if (r.page !== t.cur || !r.bbox) continue;
+    if (hiddenMark(r)) { r.vr = null; continue; }
     if (S.selRes && !inFilt(r)) continue;
     const st = statusOf(r); if ((st === 'none' && !F) || st === 'wiped') continue;
     if ((st === 'fixed' || st === 'same') && !F && r !== selRegion) continue;
@@ -2917,6 +3257,20 @@ function peekAt(cx, cy) {
   if (!v1 || !S.peek) { box.hidden = true; return; }
   const r = stage.getBoundingClientRect();
   if (!r.width || cx < r.left || cx > r.right || cy < r.top || cy > r.bottom) { box.hidden = true; return; }
+  if (S.mode === 'plate') {
+    const over = document.elementFromPoint(cx, cy);
+    const set = lastSet, src = set && set.rawP; if (!src || (over && over.closest && over.closest('#plateBar'))) { box.hidden = true; return; }
+    const k = set.scale, vx = (cx - r.left) / r.width * v1.width, vy = (cy - r.top) / r.height * v1.height;
+    let g = 255; try { g = src.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(vx * k), Math.floor(vy * k), 1, 1).data[0]; } catch (e) {}
+    const v = Math.round((1 - g / 255) * 100), lb = PV.plate.startsWith('S:') ? (($('plateBar').querySelector('button.on') || {}).textContent || '特色') : PV.plate + '版';
+    box.innerHTML = `<div class="pk-h">${esc(lb)}（${PV.src === 'before' || !(t.res && t.res.output) ? '変換前' : '変換後'}）</div><div class="pk-r"><span>網</span><b>${v}%</b></div>`;
+    box.hidden = false; box.style.width = ''; box.style.maxWidth = '';
+    const vr = vp.getBoundingClientRect(), bw = box.offsetWidth || 160, bh = box.offsetHeight || 60;
+    let x = cx - vr.left + 16, y = cy - vr.top + 16;
+    if (x + bw > vr.width - 6) x = cx - vr.left - bw - 16; if (y + bh > vr.height - 6) y = cy - vr.top - bh - 16;
+    box.style.left = Math.max(4, x) + 'px'; box.style.top = Math.max(4, y) + 'px';
+    return;
+  }
   const [px, py] = v1.convertToPdfPoint((cx - r.left) / r.width * v1.width, (cy - r.top) / r.height * v1.height);
   if (!t.pageOcc || t.pageOcc.page !== t.cur) t.pageOcc = { page: t.cur, list: t.scan.occ.filter(o => o.page === t.cur && o.bbox) };
   const L = t.pageOcc.list, hits = [];
@@ -2981,7 +3335,7 @@ function hitTest(cx, cy) {
   for (const [key, regs] of t.regions) {
     if (S.selKey && key !== S.selKey) continue;
     for (const g of regs) {
-      if (g.page !== t.cur || !g.vr) continue;
+      if (g.page !== t.cur || !g.vr || hiddenMark(g)) continue;
       if (S.selRes && !inFilt(g)) continue;
       const st = statusOf(g); if (st === 'wiped') continue;
       if (!S.selKey && !S.selRes && (st === 'none' || st === 'fixed' || st === 'same')) continue;
@@ -2997,7 +3351,10 @@ function hitTest(cx, cy) {
 window.addEventListener('resize', () => { if (T()) gotoPage(T().cur, true); });
 
 /* ---- toolbar ---- */
-function setMode(m) { S.mode = m; document.querySelectorAll('#modes button').forEach(x => x.classList.toggle('on', x.dataset.m === m)); paint(); drawOverlay(); }
+function setMode(m) {
+  const was = S.mode; S.mode = m; document.querySelectorAll('#modes button').forEach(x => x.classList.toggle('on', x.dataset.m === m));
+  if (m === 'plate' || was === 'plate') { renderPlateBar(); if (T()) draw(true); } else { paint(); drawOverlay(); }
+}
 document.querySelectorAll('#modes button').forEach(b => b.onclick = () => setMode(b.dataset.m));
 $('boxChk').onchange = e => { S.showBox = e.target.checked; drawOverlay(); };
 $('peekChk').onchange = e => { S.peek = e.target.checked; if (!S.peek) $('peek').hidden = true; };
@@ -3020,6 +3377,7 @@ const legendBox = () => `<label class="legtog" title="変換後に使われる�
 function bindLegend(root) { root.querySelectorAll('.legck').forEach(c => c.onchange = e => setLegend(e.target.checked)); }
 $('dgPick').onchange = e => { S.opts.dgId = e.target.value; renderInks(); rulesChanged(true); };
 $('optMarks').onchange = e => { S.opts.excludeMarks = e.target.checked; rulesChanged(true); };
+$('optShowMarks').onchange = e => { S.opts.showMarks = e.target.checked; if (selRegion && hiddenMark(selRegion)) selRegion = null; if (T()) { renderList(); renderInks(); renderSel(); drawOverlay(); } };
 $('optFamily').onchange = async e => {
   S.opts.exact = !e.target.checked; progress('色を調べ直しています…');
   for (const t of S.tabs) { await scanTab(t); t.dirty = true; }
