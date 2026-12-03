@@ -458,7 +458,7 @@
 <header>
   <div class="brand">
     <svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="12" r="6.5" fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width="1.6"/></svg>
-    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.37　·　local · no-upload</span></span>
+    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.38　·　local · no-upload</span></span>
   </div>
   <div class="sp"></div>
   <div class="headrow">
@@ -839,7 +839,7 @@ function makeHanshokuCore(PDFLib) {
       cache.set(raw, r); return r;
     };
     const ops = []; let open = 0; const stack = [];
-    let tm = I, tlm = I, pathStart = null, pts = [];
+    let tm = I, tlm = I, pathStart = null, pts = [], subIx = [];
 
     const snap = f => {
       if (f.cls !== 'sep' && f.cls !== 'proc') { if (f.cls === 'other') env.others.set(f.what, (env.others.get(f.what) || 0) + 1); return null; }
@@ -854,7 +854,13 @@ function makeHanshokuCore(PDFLib) {
       const fx = (fixF ? st.fill : fixS ? st.stroke : null);
       const fixed = fx ? 'fix:' + (fx.what === 'RGB' ? 'RGBの色' : fx.what === '複数インキ' ? '複数インキの色' : `${fx.what}の色`) : undefined;
       if (!fs && !ss && !fixed) return;
-      env.events.push({ page, key, kind, bbox, pos: before, after, fill: fs, stroke: ss, resInfo, fixed, fixF, fixS, fx: fxOf(useF, useS), opS, op, tr: kind === '文字' ? (st.tr || 0) : undefined, anc });
+      // InDesign などは四隅のトンボを「短い線を何本も含む1つのパス」で描くため、全体の範囲は紙面いっぱいになる。
+      // レジストのパスは線1本ずつ（サブパスごと）の範囲も持っておき、トンボかどうかは1本ずつで判定する
+      let subs = null;
+      if (kind !== '文字' && subIx.length > 1 && subIx.length <= 2000 && ((fs && fs.cls === 'sep') || (ss && ss.cls === 'sep'))) {
+        subs = []; for (let i = 0; i < subIx.length; i++) { const b = bboxOf(pts.slice(subIx[i], i + 1 < subIx.length ? subIx[i + 1] : pts.length)); if (b) subs.push(b); }
+      }
+      env.events.push({ page, key, kind, bbox, subs, pos: before, after, fill: fs, stroke: ss, resInfo, fixed, fixF, fixS, fx: fxOf(useF, useS), opS, op, tr: kind === '文字' ? (st.tr || 0) : undefined, anc });
     };
     const unitBox = () => bboxOf([tp(st.ctm, 0, 0), tp(st.ctm, 1, 0), tp(st.ctm, 0, 1), tp(st.ctm, 1, 1)]);
     const showText = (nb, adj, first, endPos) => {
@@ -925,6 +931,7 @@ function makeHanshokuCore(PDFLib) {
         case 'RG': setDev('stroke', 'RG', a, 3, 'other'); break;
         case 'm': case 'l': case 'c': case 'v': case 'y': case 're': case 'h':
           if (pathStart === null) pathStart = first;
+          if (o === 'm' || o === 're') subIx.push(pts.length);
           if (o === 're') { const x = nm(0), y = nm(1), w = nm(2), h = nm(3); pts.push(tp(st.ctm, x, y), tp(st.ctm, x + w, y), tp(st.ctm, x, y + h), tp(st.ctm, x + w, y + h)); }
           else for (let i = 0; i + 1 < a.length; i += 2) pts.push(tp(st.ctm, nm(i), nm(i + 1)));
           break;
@@ -933,7 +940,7 @@ function makeHanshokuCore(PDFLib) {
             const useF = !/^[Ss]$/.test(o), useS = /^(S|s|B|B\*|b|b\*)$/.test(o);
             emit(useF && useS ? '塗り＋線' : useF ? '塗り' : '線', useF, useS, bboxOf(pts), pathStart ?? first, tk.e, tk.s, o);
           }
-          pathStart = null; pts = []; break;
+          pathStart = null; pts = []; subIx = []; break;
         }
         case 'BT': tm = tlm = I; break;
         case 'Tf': st.fs = nm(1); break;
@@ -1034,7 +1041,7 @@ function makeHanshokuCore(PDFLib) {
   // 6mm以内に並ぶ線を1組とみなし、内側を仕上がり、外側を塗り足しとする。読み取れなければ null
   function detectTrim(media, evs) {
     const W = media.x1 - media.x0, H = media.y1 - media.y0, ZX = W * 0.35, ZY = H * 0.35, MAXL = 200, GAP = 17;
-    const marks = evs.filter(e => isMarkEv(e) && !e.fill && e.bbox && isFinite(e.bbox.x0) && isFinite(e.bbox.y1) && e.bbox.x1 - e.bbox.x0 < MAXL && e.bbox.y1 - e.bbox.y0 < MAXL);
+    const marks = evs.filter(e => isMarkEv(e) && !e.fill).flatMap(e => e.subs ? e.subs.map(b => ({ bbox: b })) : [e]).filter(e => e.bbox && isFinite(e.bbox.x0) && isFinite(e.bbox.y1) && e.bbox.x1 - e.bbox.x0 < MAXL && e.bbox.y1 - e.bbox.y0 < MAXL);
     const pick = (v, asc) => {
       v.sort((a, b) => asc ? a - b : b - a);
       const c = [v[0]]; for (let i = 1; i < v.length; i++) { if (Math.abs(v[i] - c[c.length - 1]) <= GAP) c.push(v[i]); else break; }
@@ -1134,6 +1141,12 @@ function makeHanshokuCore(PDFLib) {
       }
       const d = detectTrim(p.media, evByPage[p.index]);
       if (d) { p.trim = d.trim; p.bleed = d.bleed; p.hasTrim = true; p.trimHow = 'marks'; }
+    }
+    // トンボ判定：レジストの描画が仕上がりの外に収まっているか（サブパスがあれば1本ずつ）
+    for (const ev of env.events) {
+      if (!((ev.fill && ev.fill.key === 'sep:All') || (ev.stroke && ev.stroke.key === 'sep:All'))) continue;
+      const p = pages[ev.page]; if (!p || !p.hasTrim || !ev.bbox) continue;
+      ev.mark = ev.subs ? ev.subs.every(b => outside(b, p.trim)) : outside(ev.bbox, p.trim);
     }
     return { ctx, pages, events: env.events, streams: env.streams, others: env.others, formUses: env.formUses };
   }
@@ -1284,7 +1297,7 @@ function makeHanshokuCore(PDFLib) {
     const inv = inventory(an);
     const occ = [];
     for (const ev of an.events) {
-      for (const s of [ev.fill, ev.stroke]) if (s && s.key) occ.push({ page: ev.page, key: s.key, kind: ev.kind, bbox: ev.bbox, t: s.t, skip: !s.local, fx: ev.fx });
+      for (const s of [ev.fill, ev.stroke]) if (s && s.key) occ.push({ page: ev.page, key: s.key, kind: ev.kind, bbox: ev.bbox, t: s.t, skip: !s.local, fx: ev.fx, mark: s.key === 'sep:All' ? !!ev.mark : undefined });
       if (ev.fixed) occ.push({ page: ev.page, key: ev.fixed, kind: ev.kind, bbox: ev.bbox, t: undefined, skip: false });
       if (ev.imgKey) occ.push({ page: ev.page, key: ev.imgKey, kind: ev.kind, bbox: ev.bbox, t: undefined, fx: ev.fx, skip: !!(ev.sh !== undefined && !ev.sh), src: ev.info ? ev.info.src : 'sh' });
     }
@@ -1446,7 +1459,7 @@ function makeHanshokuCore(PDFLib) {
       for (const [s, fill] of [[ev.fill, true], [ev.stroke, false]]) {
         if (!s || !s.key || !rules.has(s.key)) continue;
         const tg = rules.get(s.key);
-        if (!isHL && s.key === 'sep:All' && opts.excludeMarks && pg.hasTrim && ev.bbox && outside(ev.bbox, pg.trim)) { tally(ev.page, s.key, 'keep'); continue; }
+        if (!isHL && s.key === 'sep:All' && opts.excludeMarks && pg.hasTrim && ev.mark) { tally(ev.page, s.key, 'keep'); continue; }
         if (!s.local) { tally(ev.page, s.key, 'skip'); note('inh', '配置データの中で、色の指定を外側から引き継いでいる箇所は自動で置き換えられません。'); continue; }
         if (tg.type === 'none') { if (fill) hideF = true; else hideS = true; any = true; tally(ev.page, s.key, 'change'); continue; }
         pre += opFor(tg, s.t, fill, ev.resInfo, s) + ' ';
@@ -1825,7 +1838,7 @@ const core = makeHanshokuCore(PDFLib);
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const APP_VERSION = 'v1.37';
+const APP_VERSION = 'v1.38';
 const S = { tabs: [], active: -1, ui: new Map(), opts: { excludeMarks: true, exact: false, dgId: 'std15', legend: false, outOn: false }, paper: { on: false, mode: 'rgb', rgb: [239, 233, 220], cmyk: [0, 2, 8, 0], spot: '', spotAlt: [0, 0, 0, 0] }, libs: [], dg: [], mode: 'after', wipe: 0.5, showBox: true, peek: true, listView: 'src', selRes: null, selKey: null, nextId: 1, bulkMode: false, warnOnly: false, bulk: new Set(), bulkUI: { mode: 'K', spotName: '', spotAlt: [0, 0, 0, 100], cmyk: [0, 0, 0, 100] }, spot: false };
 const T = () => S.tabs[S.active] || null;
 window.KENPAN_HAS_WORK = () => S.tabs.length > 0;
@@ -2034,10 +2047,39 @@ function defaultUI(ink) {
 }
 const PLATE = { K: [0, 0, 0, 1], C: [1, 0, 0, 0], M: [0, 1, 0, 0], Y: [0, 0, 1, 0] };
 const clampPct = x => Math.max(0, Math.min(100, +x || 0)) / 100;
+// 本文の色：レジスト・変換できない色・画像を除いて、いちばん多く使われている色（タブをまたいで数える）
+function mainInk() {
+  const tot = new Map(), ink = new Map();
+  for (const t of S.tabs) if (t.scan) for (const i of t.scan.inks) {
+    if (i.type === 'regi' || i.type === 'fixed' || i.type === 'indexed') continue;
+    tot.set(i.key, (tot.get(i.key) || 0) + i.total); if (!ink.has(i.key)) ink.set(i.key, i);
+  }
+  let best = null, n = -1; for (const [k, v] of tot) if (v > n) { n = v; best = ink.get(k); }
+  return best;
+}
+// レジストの「本文の色に合わせる」：本文の色を置き換えていればその置き換え先、そのままなら本文の色そのものにする。
+// 網%はそのまま（濃度キープ）。本文の色が混色・印刷しないのときは K版1色
+function mainTarget() {
+  const K = { tg: { type: 'cmyk', v: PLATE.K }, label: 'K版1色' };
+  const m = mainInk(); if (!m) return K;
+  const u = S.ui.get(m.key);
+  if (u && u.mode !== 'keep' && u.mode !== 'none' && u.mode !== 'main') {
+    let tg = targetOf(m.key); if (tg && tg.type === 'kfn') tg = tg.out || null;
+    if (tg) { tg = { ...tg }; delete tg.k; return { tg, label: tgLabel(m.key) }; }
+    return K;
+  }
+  if (u && u.mode === 'none') return K;
+  if (m.type === 'spot') return { tg: { type: 'spot', name: m.name, alt: m.alt || undefined, raw: true }, label: `特色「${m.label}」` };
+  const one = n => ({ tg: { type: 'cmyk', v: PLATE[n] }, label: n + '版1色' });
+  if (m.type === 'procsep' && PROC1[m.name]) return one(PROC1[m.name]);
+  if (m.type === 'process') { const nz = ['C', 'M', 'Y', 'K'].filter((p, i) => m.c[i] > 0.0005); if (nz.length === 1) return one(nz[0]); }
+  return K;
+}
 function targetOf(key) {
   const u = S.ui.get(key); if (!u) return null;
   let tg = null;
   if (u.mode.startsWith('dg:')) u.mode = 'K';
+  if (u.mode === 'main') return key === 'sep:All' ? mainTarget().tg : null;
   if (u.mode === 'none') return { type: 'none' };
   if (key.startsWith('fix:')) return null;
   if (PLATE[u.mode]) tg = { type: 'cmyk', v: PLATE[u.mode] };
@@ -2109,7 +2151,7 @@ function buildRegions(tab) {
   const groups = new Map();
   for (const o of tab.scan.occ) {
     const pg = tab.scan.pages[o.page];
-    const mark = o.key === 'sep:All' && pg.hasTrim && o.bbox && outside(o.bbox, pg.trim);
+    const mark = o.key === 'sep:All' && pg.hasTrim && (o.mark !== undefined ? o.mark : !!(o.bbox && outside(o.bbox, pg.trim)));
     const g = `${o.page}|${o.key}|${mark ? 1 : 0}|${o.skip ? 1 : 0}|${o.fx ? o.fx.join(',') : ''}|${o.src || ''}`;
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g).push({ ...o, mark });
@@ -2374,7 +2416,7 @@ function renderInks() {
   if (!changeable.length) h += '<div class="selempty">置き換えられる色は見つかりませんでした。</div>';
   const regiInk = changeable.find(i => i.type === 'regi');
   const regiN = regiInk ? regsOf(regiInk.key).filter(r => statusOf(r) !== 'keep' && !(r.key === 'sep:All' && S.opts.excludeMarks && r.mark)).length : 0;
-  if (regiInk && regiN && !S.bulkMode && S.ui.get(regiInk.key).mode === 'keep') h += `<div class="suggest"><span>⚠ <b>レジストレーション</b>が ${regiN}カ所 使われています</span><button type="button" class="btn primary" id="regiFix">K版1色にする</button></div>`;
+  if (regiInk && regiN && !S.bulkMode && S.ui.get(regiInk.key).mode === 'keep') h += `<div class="suggest"><span>⚠ <b>レジストレーション</b>が ${regiN}カ所 使われています</span><button type="button" class="btn primary" id="regiFix" title="本文でいちばん多く使われている色に合わせます。本文の色を置き換えると、レジストもいっしょに変わります">本文の色（${esc(mainTarget().label)}）にする</button></div>`;
   if (!changeable.length) {} else if (!S.bulkMode && changeable.length > 1) h += `<button class="bulkline" type="button" id="bulkStart" title="選んだ色をまとめて同じ置き換え先にします（網%はそれぞれ引き継ぎます）"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 17.5h7M17.5 14v7"/></svg>複数の色をまとめて置き換える<small>網%は引き継ぎ</small></button>`;
   sc.inks.forEach((ink, idx) => {
     const regs = regsOf(ink.key), cur = S.selKey === ink.key && selRegion ? regs.indexOf(selRegion) : -1;
@@ -2398,7 +2440,7 @@ function renderInks() {
       <div class="row1">${S.bulkMode ? `<input type="checkbox" class="ck" title="まとめて置き換える色に加える"${S.bulk.has(ink.key) ? ' checked' : ''}>` : ''}<span class="chip${ink.type === 'regi' ? ' regi' : ''}" style="${ink.type === 'regi' ? '' : `background:rgb(${inkRGB(ink)})`}"></span>
         <span class="nm" title="${esc(ink.label)}（押すと最初の場所へ）">${esc(ink.label)}${ink.type === 'process' && !ink.exact && ink.tints.size > 1 ? ' 系' : ''}</span>
         <span class="kind">${kindOf(ink)}</span>
-        <select aria-label="置き換え先">${targetOptions(u.mode)}</select></div>
+        <select aria-label="置き換え先">${targetOptions(u.mode, false, ink.type === 'regi')}</select></div>
       ${(() => { const cc = convCounts(ink.key); if (u.mode === 'keep' || core.sameColour(ink.key, targetOf(ink.key))) return '<div class="rstat">変更なし</div>'; if (!targetOf(ink.key)) return '<div class="rstat warnc">置き換え先の設定がまだです</div>'; return `<div class="rstat conv"><span class="ck2">✓</span>${u.mode === 'none' ? '印刷しない（消す）' : esc(tgLabel(ink.key)) + ' に置き換え'}：<b>${cc.c}カ所</b>${cc.k ? `<span class="rk">（${cc.k}カ所は残す）</span>` : ''}<span class="rmeth">${esc(methodOf(ink.key))}</span></div>`; })()}
       <div class="row2"><span class="meta">${Object.keys(ink.counts).join('・')}／${ink.pages.size}ページ${ink.tints.size > 1 ? `／網 ${[...ink.tints].sort((a, b) => b - a).slice(0, 4).map(v => v + '%').join('・')}${ink.tints.size > 4 ? '…' : ''}` : ''}</span>${go}</div>
       ${ink.type === 'indexed' ? '<div class="idxnote">CMYKに変換された特色の画像（擬似特色）です。いちばん濃い色をベタとして置き換えます。</div>' : ''}
@@ -2412,7 +2454,7 @@ function renderInks() {
   $('inkWrap').innerHTML = h;
   $('inkHint').textContent = `${changeable.length}色`;
   bindLibGuide($('inkWrap')); bindLegend($('inkWrap')); renderOutPop();
-  if ($('regiFix')) $('regiFix').onclick = () => { pushHist(); const k = regiInk.key; setInkMode(k, { mode: 'K' }, []); showToast(changeMsg([k], [])); flashRows([k]); renderInks(); rulesChanged(true); };
+  if ($('regiFix')) $('regiFix').onclick = () => { pushHist(); const k = regiInk.key; setInkMode(k, { mode: 'main' }, []); showToast(changeMsg([k], [])); flashRows([k]); renderInks(); rulesChanged(true); };
   if ($('bulkStart')) $('bulkStart').onclick = () => { S.bulkMode = true; changeable.forEach(i => S.bulk.add(i.key)); renderInks(); renderBulk(); };
   $('inkWrap').querySelectorAll('.ink').forEach(el => {
     const ink = sc.inks[+el.dataset.i], u = S.ui.get(ink.key);
@@ -2433,6 +2475,7 @@ function renderInks() {
 }
 function tgLabel(key) {
   const u = S.ui.get(key); if (!u) return 'そのまま';
+  if (u.mode === 'main') return `本文の色（${mainTarget().label}）`;
   return { keep: 'そのまま', none: '印刷しない（消す）', K: 'K版1色', C: 'C版1色', M: 'M版1色', Y: 'Y版1色', spot: `特色「${(u.spotName || '').trim() || '名前未入力'}」`, cmyk: `CMYK（${core.cmykLabel(u.cmyk.map(Number))}）` }[u.mode] || u.mode;
 }
 function convCounts(key) { let c = 0, k = 0; for (const r of regsOf(key)) { const s = statusOf(r); if (s === 'conv') c++; else if (s === 'keep' || s === 'skip') k++; } return { c, k }; }
@@ -2451,9 +2494,9 @@ function setInkMode(key, patch, names) {
   const next = { ...cur, ...patch }; S.ui.set(key, next);
   if (next.mode !== 'keep' && core.sameColour(key, targetOf(key))) { S.ui.set(key, { ...next, mode: 'keep' }); if (names) { const ink = findInk(key); names.push(ink ? ink.label : key); } }
 }
-function targetOptions(mode, noKeep) {
+function targetOptions(mode, noKeep, regi) {
   const o = (v, l) => `<option value="${v}"${mode === v ? ' selected' : ''}>${l}</option>`;
-  return (noKeep ? '' : o('keep', 'そのまま')) + o('K', 'K版1色') + o('C', 'C版1色') + o('M', 'M版1色') + o('Y', 'Y版1色') + o('spot', '特色にする…') + o('cmyk', 'CMYKを指定…') + o('none', '印刷しない（消す）');
+  return (noKeep ? '' : o('keep', 'そのまま')) + (regi ? o('main', `本文の色に合わせる（${mainTarget().label}）`) : '') + o('K', 'K版1色') + o('C', 'C版1色') + o('M', 'M版1色') + o('Y', 'Y版1色') + o('spot', '特色にする…') + o('cmyk', 'CMYKを指定…') + o('none', '印刷しない（消す）');
 }
 /* ---- 特色名の候補リスト（Enter で一番上の候補に確定） ---- */
 function rankSpots(q) {
@@ -2866,7 +2909,7 @@ function occStatus(o, t) {
   if (core.sameColour(o.key, tg)) return 'same';
   if (o.skip) return 'skip';
   const pg = t.scan.pages[o.page];
-  if (o.key === 'sep:All' && S.opts.excludeMarks && pg.hasTrim && o.bbox && (o.bbox.x1 <= pg.trim.x0 || o.bbox.x0 >= pg.trim.x1 || o.bbox.y1 <= pg.trim.y0 || o.bbox.y0 >= pg.trim.y1)) return 'keep';
+  if (o.key === 'sep:All' && S.opts.excludeMarks && pg.hasTrim && (o.mark !== undefined ? o.mark : o.bbox && (o.bbox.x1 <= pg.trim.x0 || o.bbox.x0 >= pg.trim.x1 || o.bbox.y1 <= pg.trim.y0 || o.bbox.y0 >= pg.trim.y1))) return 'keep';
   return 'conv';
 }
 function peekAt(cx, cy) {
