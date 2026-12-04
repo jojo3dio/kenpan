@@ -2067,7 +2067,7 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
     let applied = 0;
     const useOcg = !(o && o.useOcg === false);
     const layerName = (o && o.layerName) || DEFAULT_LAYER;
-    const exactPages = [];
+    const exactPages = [], padded = [];   // padded = 用紙を広げただけのページ（白を足しただけ）
     let ocgNum = null;
     if (useOcg) {
       // ノド白と同じ設定のレイヤー（表示・印刷とも ON）
@@ -2086,6 +2086,19 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
       const page = pages[job.pageIndex];
       if (!page) { warnings.push(`p.${pno}: ページが存在しません`); continue; }
       if (page.num === null) { warnings.push(`p.${pno}: 直接埋め込みページのため処理できません`); continue; }
+      // 用紙を広げるだけのページ（補う辺もトンボの消去も無い）は、ページ辞書のボックスだけ書き換える。
+      // 広げた所は何も描かれないので紙の白（2026-12-04「用紙が仕上がりのデータは、断ち代の無いページも同じ大きさまで白を付け足す」）。
+      // 内容の複製（Form XObject）は作らない（ファイルが増えない）
+      if (!SIDES.some((k) => how[k]) && !hasErase) {
+        const bx = (b) => '[' + [b.l, b.b, b.r, b.t].map(f4).join(' ') + ']';
+        const pageRepl = { '/MediaBox': bx(job.pageBox), '/CropBox': bx(job.pageBox), '/TrimBox': bx(job.trim), '/BleedBox': bx(job.bleed) };
+        const art = toBox(await K.boxOf(doc, page, '/ArtBox'));
+        const inB = (r) => r.l >= job.bleed.l - 0.01 && r.b >= job.bleed.b - 0.01 && r.r <= job.bleed.r + 0.01 && r.t <= job.bleed.t + 0.01;
+        if (art && !inB(art)) pageRepl['/ArtBox'] = bx(job.trim);
+        w.obj(page.num, K.rebuildDict(page.dict, page.src, pageRepl));
+        padded.push(pno); applied++;
+        continue;
+      }
 
       // 元の内容ストリームを集める（Form XObject の中身にする）
       let parts, refs;
@@ -2182,11 +2195,12 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
 
     // カタログに補正前のファイル長を記録（補正前に戻すときに使う）
     const catRepl = { [BASEKEY]: String(buf.length) };
-    if (useOcg) catRepl['/OCProperties'] = await mergeOCProperties(K, doc, cat, ocgNum);
+    // 白を足しただけのページしか無いときは、空のレイヤーを一覧に足さない
+    if (useOcg && applied > padded.length) catRepl['/OCProperties'] = await mergeOCProperties(K, doc, cat, ocgNum);
     w.obj(cat.num, K.rebuildDict(cat.dict, cat.src, catRepl));
     const data = w.finish();
     if (!K.startsWith(data, buf)) throw new Error('内部エラー：元データの一致確認に失敗しました');
-    return { data, base: buf, warnings, applied, exactPages };
+    return { data, base: buf, warnings, applied, exactPages, padded };
 
 
   }
@@ -2787,6 +2801,7 @@ details.adv .rin{background:var(--panel)}
               <select id="selPaper" class="rin" title="TrimBox が無い（用紙全体と同じ）で、二重トンボも1本トンボも見つからないページの仕上がり"><option value="">判定しない</option><option value="paper">用紙＝仕上がり</option><option value="inset">用紙＝仕上がり＋断ち代</option></select>
             </div>
           </div>
+          <label class="schk rcut hidden" id="padWrap" title="用紙＝仕上がりのPDFで、断ち代の不足が無いページ（補わなかったページ）も、用紙を断ち代の外端まで広げて白を足します。補ったページと同じ大きさになり、全ページの大きさがそろいます。TrimBox・BleedBox も書き込みます"><input type="checkbox" id="optPad" checked>不足の無いページも白を足して同じ大きさにそろえる</label>
           <label class="schk rcut" title="スキャンした絵などの終わりぎわの淡い部分（1〜10%ほど）を切って、濃い所から補います。明るい写真・地色は切りません"><input type="checkbox" id="optCut" checked>絵の端の淡い部分を切ってから補う</label>
           <div class="rfld"><label>進め方</label>
             <div class="segb" id="segFlow">
@@ -2924,13 +2939,20 @@ function opts() {
     paperInsetPt: E.mm2pt(Math.max(0, parseFloat($('optPaperInset').value) || 0)),
     cutFringe: $('optCut').checked,       // 絵の端の淡い部分を切る（全ページ・全辺。2026-11-12 中田さん「ボタンだけでよい」）
     follow: $('optFollow').checked,       // 画像（一枚もの）は配置の範囲でひと続きに補う
+    // 用紙＝仕上がりのとき、補わないページも断ち代の外端まで白を足して全ページの大きさをそろえる（2026-12-04）
+    padPaper: $('selPaper').value === 'paper' && $('optPad').checked,
     detectLines: $('optLines').checked,   // 罫線の断ち落とし（細い線が仕上がり線で切れている。2026-12-04）
   };
 }
 // 断ち代の量・トンボが無いときの仕上がりを変えたら、仕上がり線・断ち代が変わるのでチェックし直す
 $('selBleed').onchange = () => { if (S.pages.length && !S.busy) analyzeAll(); };
 $('optCut').onchange = () => { if (S.pages.length && !S.busy) analyzeAll(); };
-$('selPaper').onchange = () => { updatePaperLabel(); if (S.pages.length && !S.busy) analyzeAll(); };
+$('selPaper').onchange = () => { updatePaperLabel(); updatePadVis(); if (S.pages.length && !S.busy) analyzeAll(); };
+// 「白を足して同じ大きさにそろえる」は用紙＝仕上がりのときだけ出す
+function updatePadVis() { $('padWrap').classList.toggle('hidden', $('selPaper').value !== 'paper'); }
+updatePadVis();
+// 切り替えたら、補正済みのPDFを作り直す（判定は変わらない）
+$('optPad').onchange = () => { if (!S.pages.length || S.busy) return; if (S.outBytes) guarded(() => rebuildOutput([]), true, '用紙の大きさをそろえる'); else refresh(); };
 function updatePaperLabel() { $('selPaper').options[2].textContent = `用紙＝仕上がり＋断ち代（各${parseFloat($('optPaperInset').value) || 0}mm）`; }
 updatePaperLabel();
 $('selMode').onchange = () => { $('selBind').disabled = $('selMode').value === 'sheet'; resetOutput(); refresh(); };
@@ -3296,6 +3318,8 @@ const checkedSides = (pg) => shortSides(pg).filter((k) => pg.fix[k]);
 const fixedOk = (pg, k) => !!(S.applied.has(pg.index) && pg.after && pg.after.edges && pg.fix[k] && pg.after.edges[k].status !== 'short');
 const ngPages = () => S.pages.filter((pg) => shortSides(pg).length);
 // 1本トンボのページは、不足の辺が無くてもトンボを消して用紙を切りそろえる
+// 白を足して用紙だけ広げるページ（用紙＝仕上がりで、断ち代が用紙より外。2026-12-04）
+const padPages = () => { const o = opts(); return o.padPaper ? S.pages.filter((pg) => pg.state === 'done' && pg.boxes && pg.boxes.fromPaper === 'paper' && pg.grow && pg.bleed && pg.boxes.trim) : []; };
 const hasWork = (pg) => checkedSides(pg).length > 0 || !!(pg.erase && pg.before);
 const undecided = (pg) => !pg.decision && hasWork(pg);
 /* 淡い縁・仕上がりの内側の白：利用者に確かめてもらう辺（アラート）。チェックが入ったら「確認済み」 */
@@ -3502,7 +3526,10 @@ function renderSummary() {
   {
     const shortP = ngPages();
     const allDone = shortP.length && shortP.every((pg) => pg.decision || !checkedSides(pg).length || S.applied.has(pg.index));
-    $('btnSave').classList.toggle('ready', !!(S.outBytes && allDone));
+    const pads = S.busy ? [] : padPages();
+    $('btnSave').classList.toggle('ready', !!(S.outBytes && allDone) || (!shortP.length && pads.length > 0));
+    // 不足が無くても、白を足すページがあれば保存できる（押したときに作る）
+    if (!S.outBytes && !S.busy) $('btnSave').disabled = !pads.length;
   }
   const shortCount = shortPages.reduce((n, pg) => n + shortSides(pg).length, 0);
   const todo = S.pages.reduce((n, pg) => n + checkedSides(pg).length, 0);
@@ -3520,6 +3547,8 @@ function renderSummary() {
   if (byPaper) sub.push(`トンボが無く${o.paperMode === 'paper' ? '用紙＝仕上がり' : `用紙の各辺から ${mm1(o.paperInsetPt)}mm 内側を仕上がり`}とした ${byPaper} ページ`);
   const grown = S.pages.filter((pg) => pg.grow).length;
   if (grown) sub.push(`用紙を断ち代まで広げる ${grown} ページ`);
+  const padN = padPages().filter((pg) => !(S.applied.has(pg.index) && hasWork(pg))).length;
+  if (padN) sub.push(`補わないページも白を足して同じ大きさにそろえる ${padN} ページ（保存するPDFに入ります）`);
   if (o.bleedAmtPt) sub.push(`断ち代 ${mm1(o.bleedAmtPt)}mm にそろえて判定`);
   if (rotated) sub.push(`回転指定あり ${rotated} ページ（回転前の向きで判定）`);
 
@@ -3540,7 +3569,8 @@ function renderSummary() {
     const appliedSides = S.pages.filter((pg) => S.applied.has(pg.index)).reduce((n, pg) => n + checkedSides(pg).length, 0);
     const remain = stepMode() ? appliedSides - fixed : shortCount - fixed;
     const kb = ((S.outBytes.length - S.baseLen) / 1024).toFixed(1);
-    add(remain ? 'ale' : 'alo', `<b>${fixed} 辺を補正しました</b>${remain ? `（${remain} 辺は不足のまま）` : ''}<br>補正後のPDFをもう一度チェックし${remain ? '直しました。' : '、不足がないことを確認済みです。'}<br>${sub.join('／')}`);
+    if (!fixed && !remain && !S.pages.some((pg) => S.applied.has(pg.index) && hasWork(pg))) add('alo', `<b>補う辺はありません。用紙に白を足して大きさをそろえました</b><br>${sub.join('／')}`);
+    else add(remain ? 'ale' : 'alo', `<b>${fixed} 辺を補正しました</b>${remain ? `（${remain} 辺は不足のまま）` : ''}<br>補正後のPDFをもう一度チェックし${remain ? '直しました。' : '、不足がないことを確認済みです。'}<br>${sub.join('／')}`);
     add('ali', `補正は、今ある断ち代は残して<b>足りない分だけ</b>を足しています。`);
     add('ali', `元のデータは1バイトも変えず、末尾に <b>${kb}KB</b> 追記しただけです（ノド白ツールと同じ方式）。${opts().useOcg ? '補った部分はレイヤー「断ち代補正」に入っています。' : ''}保存したPDFをこのツールに入れ直すと、補正前に戻せます。` +
       (S.warnings.length ? `<br>処理できなかったページ：${esc(S.warnings.join('／'))}` : ''));
@@ -3556,7 +3586,8 @@ function renderSummary() {
   } else {
     if (noTrim === S.pages.length) add('ale', `<b>判定できませんでした</b><br>仕上がり線（TrimBox またはトンボ）が分かるページがありません。<br>${sub.join('／')}`);
     else add(noTrim ? 'ale' : 'alo', `<b>断ち代の不足はありません</b>${noTrim ? `（判定できたページのみ）` : ''}<br>${sub.join('／')}`);
-    $('fixNote').textContent = noTrim === S.pages.length ? '判定できるページがないため、補正できません。' : '補正が必要な辺はありません。';
+    $('fixNote').textContent = noTrim === S.pages.length ? '判定できるページがないため、補正できません。'
+      : padPages().length ? '補正が必要な辺はありません。ヘッダーの「補正済みPDFを保存」で、白を足して全ページ同じ大きさにしたPDFを保存できます。' : '補正が必要な辺はありません。';
   }
   $('onlyNgWrap').classList.toggle('hidden', !shortCount || S.pages.length < 2);
   if (stepMode()) {
@@ -3838,8 +3869,11 @@ ovBtn('ovTrim', 'ovTrim'); ovBtn('ovBand', 'ovBand');
 async function rebuildOutput(newly, label) {
   const o = opts();
   const targets = S.pages.filter((pg) => S.applied.has(pg.index) && hasWork(pg));
-  if (!targets.length) { clearOut(); return; }
-  const jobs = targets.map((pg) => {
+  // 用紙＝仕上がりで補わないページ（不足なし・見送り・未確認）は、白を足して用紙だけ広げる（全ページの大きさをそろえる）
+  const pads = padPages().filter((pg) => !targets.includes(pg));
+  if (!targets.length && !pads.length) { clearOut(); return; }
+  const jobs = pads.map((pg) => ({ pageIndex: pg.index, sides: {}, trim: pg.boxes.trim, bleed: pg.bleed, segs: {}, setBoxes: true, pageBox: E.unionBox(pg.orig.media, pg.bleed) }));
+  jobs.push(...targets.map((pg) => {
     const sides = {}; checkedSides(pg).forEach((k) => (sides[k] = pg.fix[k]));
     // 今ある断ち代（keep）はそのまま残し、足りない分だけを補う
     // 区間ごとに、今ある断ち代は残して足りない分だけを補う（部分的な不足・段差のある不足に対応）
@@ -3847,7 +3881,8 @@ async function rebuildOutput(newly, label) {
     // 用紙を広げる（断ち代が用紙より外）・1本トンボを消して断ち代の外端で切りそろえる（2026-11-12）
     const pageBox = pg.grow ? E.unionBox(pg.orig.media, pg.bleed) : pg.erase ? pg.bleed : null;
     return { pageIndex: pg.index, sides, trim: pg.boxes.trim, bleed: pg.bleed, segs, setBoxes: !!pg.writeBoxes, pageBox, erase: pg.erase };
-  });
+  }));
+  jobs.sort((a, b) => a.pageIndex - b.pageIndex);
   showBusy(label || '補正中…');
   const r = await E.fillEdges(S.bytes, jobs, { srcPt: o.srcPt, useOcg: o.useOcg });
   if (S.outJsDoc) S.outJsDoc.destroy();
@@ -3923,7 +3958,9 @@ function jumpNg(dir, onlyOpen) {
   goPage(target);
   renderSummary();
 }
-$('btnSave').onclick = () => {
+$('btnSave').onclick = async () => {
+  // 補ったページが無くても、白を足すページがあれば作ってから保存する
+  if (!S.outBytes && padPages().length) await guarded(() => rebuildOutput([]), true, '用紙に白を足す');
   if (!S.outBytes) return;
   saveBlob(S.outBytes, S.file.name.replace(/\.pdf$/i, '') + '_断ち代補正.pdf');
 };

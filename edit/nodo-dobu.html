@@ -3191,7 +3191,7 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     let applied = 0;
     const useOcg = !(o && o.useOcg === false);
     const layerName = (o && o.layerName) || DEFAULT_LAYER;
-    const exactPages = [];
+    const exactPages = [], padded = [];   // padded = 用紙を広げただけのページ（白を足しただけ）
     let ocgNum = null;
     if (useOcg) {
       // ノド白と同じ設定のレイヤー（表示・印刷とも ON）
@@ -3210,6 +3210,19 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       const page = pages[job.pageIndex];
       if (!page) { warnings.push(`p.${pno}: ページが存在しません`); continue; }
       if (page.num === null) { warnings.push(`p.${pno}: 直接埋め込みページのため処理できません`); continue; }
+      // 用紙を広げるだけのページ（補う辺もトンボの消去も無い）は、ページ辞書のボックスだけ書き換える。
+      // 広げた所は何も描かれないので紙の白（2026-12-04「用紙が仕上がりのデータは、断ち代の無いページも同じ大きさまで白を付け足す」）。
+      // 内容の複製（Form XObject）は作らない（ファイルが増えない）
+      if (!SIDES.some((k) => how[k]) && !hasErase) {
+        const bx = (b) => '[' + [b.l, b.b, b.r, b.t].map(f4).join(' ') + ']';
+        const pageRepl = { '/MediaBox': bx(job.pageBox), '/CropBox': bx(job.pageBox), '/TrimBox': bx(job.trim), '/BleedBox': bx(job.bleed) };
+        const art = toBox(await K.boxOf(doc, page, '/ArtBox'));
+        const inB = (r) => r.l >= job.bleed.l - 0.01 && r.b >= job.bleed.b - 0.01 && r.r <= job.bleed.r + 0.01 && r.t <= job.bleed.t + 0.01;
+        if (art && !inB(art)) pageRepl['/ArtBox'] = bx(job.trim);
+        w.obj(page.num, K.rebuildDict(page.dict, page.src, pageRepl));
+        padded.push(pno); applied++;
+        continue;
+      }
 
       // 元の内容ストリームを集める（Form XObject の中身にする）
       let parts, refs;
@@ -3306,11 +3319,12 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
 
     // カタログに補正前のファイル長を記録（補正前に戻すときに使う）
     const catRepl = { [BASEKEY]: String(buf.length) };
-    if (useOcg) catRepl['/OCProperties'] = await mergeOCProperties(K, doc, cat, ocgNum);
+    // 白を足しただけのページしか無いときは、空のレイヤーを一覧に足さない
+    if (useOcg && applied > padded.length) catRepl['/OCProperties'] = await mergeOCProperties(K, doc, cat, ocgNum);
     w.obj(cat.num, K.rebuildDict(cat.dict, cat.src, catRepl));
     const data = w.finish();
     if (!K.startsWith(data, buf)) throw new Error('内部エラー：元データの一致確認に失敗しました');
-    return { data, base: buf, warnings, applied, exactPages };
+    return { data, base: buf, warnings, applied, exactPages, padded };
 
 
   }
