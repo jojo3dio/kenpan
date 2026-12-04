@@ -1312,8 +1312,49 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
         if (len) inset = { lenPt: len / s, depthPt: deep / s, runs, fill: fillIn };
       }
 
+      // --- 罫線の断ち落とし（2026-12-04 FM60DMK の取説）---
+      // 仕上がり線でちょうど切れた細い罫線（0.25pt）は、上の判定では見えない：仕上がり線の内側を 3px 平均で見る（1画素の線は白）、
+      // 絵柄のある列が 3% 未満の辺は余白、5mm 未満の区間は前後に吸収。これらの値は網点・写真のためのものなので変えず、
+      // 「仕上がり線のすぐ内側から内へ lineMinPt 以上まっすぐ続く、幅 lineMaxPt 以下の絵柄」を別に探して不足の区間にする。
+      // 仕上がり際に触れているだけの文字や点は、内へ続かないので拾わない
+      const lineRuns = [];
+      if (o.detectLines ?? true) {
+        const lineMinPx = Math.max(3, Math.round((o.lineMinPt ?? mm2pt(3)) * s));
+        const lineMaxPx = Math.max(1, Math.round((o.lineMaxPt ?? mm2pt(2)) * s));
+        const needLimL = needPx - tolPt * s;
+        const firstIn = firstOut - out;            // 仕上がり線のすぐ内側の画素
+        const P2 = (d, aa) => (horiz ? [aa, d] : [d, aa]);
+        // 列 a で、仕上がり線のすぐ内側（1画素の遊び）から内へ絵柄がひと続きに lineMinPx 続くか
+        const reachIn = (a) => {
+          for (const st of [firstIn, firstIn - out]) {
+            let k = 0;
+            for (; k < lineMinPx; k++) { const [x, y] = P2(st - out * k, a); if (!inked(x, y)) break; }
+            if (k >= lineMinPx) return true;
+          }
+          return false;
+        };
+        for (let i = 0; i < n;) {
+          if (!reachIn(a0 + i)) { i++; continue; }
+          let j = i; while (j + 1 < n && reachIn(a0 + j + 1)) j++;
+          if (j - i + 1 <= lineMaxPx) {
+            // 仕上がり線の外へ出ている幅（線のどの列でもよい。網点の隙間も同じく見る）
+            let last = -1;
+            for (let a = a0 + i; a <= a0 + j; a++) {
+              let gap = 0;
+              for (let k = 0; k < needPx + 2; k++) {
+                const [x, y] = P2(firstOut + out * k, a);
+                if (inked(x, y)) { last = Math.max(last, k); gap = 0; } else if (++gap > gapPx) break;
+              }
+            }
+            const e1 = last + 1;
+            if (e1 < needLimL) lineRuns.push({ s: i, e: j, ext: e1 });
+          }
+          i = j + 1;
+        }
+      }
+
       const inkRatio = n ? inkCols / n : 0;
-      if (inkRatio < minInkRatio) { res[side] = { status: 'margin', needPt, inkRatio, fringe, inset }; continue; }
+      if (inkRatio < minInkRatio && !lineRuns.length) { res[side] = { status: 'margin', needPt, inkRatio, fringe, inset }; continue; }
 
       // --- 足りている／足りないの区間に分ける（短い区間は前後に吸収して、細かく割らない） ---
       const needLim = needPx - tolPt * s;
@@ -1409,6 +1450,15 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
           followed++;
         }
       }
+      // 罫線の断ち落とし：ほかの区間と重ならないものだけ、1本ずつ区間にする（両端は下で 2.5px 広がる）
+      let lines = 0;
+      for (const L of lineRuns) {
+        if (segsPx.some((g) => g.s <= L.e + 3 && g.e >= L.s - 3)) continue;
+        for (let i = L.s; i <= L.e; i++) { ext[i] = L.ext; if (isNaN(sub[i])) sub[i] = subE[i] = L.ext + offPx; }
+        segsPx.push({ s: L.s, e: L.e, lo: L.ext, med: L.ext, line: true });
+        lines++;
+      }
+      if (lines) segsPx.sort((x, y) => x.s - y.s);
       const toPt = (i) => (horiz ? (a0 + i) / s + view.l : view.t - (a0 + i) / s);   // 画素 i の始まりの境目（pt）
       // 区間の両端（画素の境目の番号、小数あり）：辺の端に接していれば仕上がり線の端まで。
       // 「足りている」区間との境目は2px広げる（測定は両隣の列も見ているので、境目に髪の毛ほどの白が残らないように）。
@@ -1425,7 +1475,7 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
           core: ord(tEnd(q.s), tEnd(q.e + 1)),                  // 実際に足りない列の範囲（軸の当てはめに使う）
           extPt: q.med / s,                                     // この区間の今ある断ち代（中央値）
           keepPt: Math.max(0, q.lo / s - 1 / s - mm2pt(0.05)),  // 下の shapeSegments で軸から決め直す
-          atStart: q.s === 0, atEnd: q.e === n - 1, obj: !!q.obj,
+          atStart: q.s === 0, atEnd: q.e === n - 1, obj: !!q.obj, line: !!q.line,
         };
       });
       // 元の絵柄の端（edge）と反転の軸（axis）を、1画素より細かく測った端の位置（sub）から決める
@@ -1440,7 +1490,7 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
       const worst = segments.length ? Math.min(...segments.map((g) => g.extPt)) : null;
       res[side] = {
         status: segments.length ? 'short' : 'ok',
-        needPt, inkRatio, lightDropped, intrudedPt: intruded / s, fringe, inset, followed,
+        needPt, inkRatio, lightDropped, intrudedPt: intruded / s, fringe, inset, followed, lines,
         shortRatio: shortLen / ((horiz ? trim.r - trim.l : trim.t - trim.b) || 1),   // 足りない区間の長さの割合
         partial: segments.length > 0 && shortLen < 0.97 * (horiz ? trim.r - trim.l : trim.t - trim.b),
         minPt: percentile(finite, 0.05),
@@ -1883,10 +1933,20 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
     }
     return out;
   }
+  /* ページの内容ストリームの参照。/Contents は「ストリームの参照」「参照の配列」のほか、
+     「配列への参照」のこともある（iText の書き出し。2026-12-04 FM60DMK の取説で「内容が空のためスキップ」になった） */
+  async function contentRefs(doc, page) {
+    const cEnt = page.dict.map.get('/Contents');
+    if (!cEnt) return [];
+    if (cEnt.v.t === 'arr') return cEnt.v.items.filter((x) => x.t === 'ref');
+    if (cEnt.v.t !== 'ref') return [];
+    const o = await doc.get(cEnt.v.num);
+    if (o && o.v && o.v.t === 'arr') return o.v.items.filter((x) => x.t === 'ref');
+    return [cEnt.v];
+  }
   async function placedImagesOf(K, doc, page) {
     if (!page) return [];
-    const cEnt = page.dict.map.get('/Contents');
-    const refs = !cEnt ? [] : cEnt.v.t === 'ref' ? [cEnt.v] : cEnt.v.t === 'arr' ? cEnt.v.items.filter((x) => x.t === 'ref') : [];
+    const refs = await contentRefs(doc, page);
     const parts = [];
     for (const r of refs) { const so = await doc.get(r.num); if (so.v.t === 'stream') parts.push(await doc.streamData(so.v), K.bytes('\n')); }
     const res = await pageResources(doc, page);
@@ -2028,10 +2088,9 @@ return { MM, Doc, Writer, Parser, rebuildDict, boxOf, pageGeom, bytes, latin, co
       if (page.num === null) { warnings.push(`p.${pno}: 直接埋め込みページのため処理できません`); continue; }
 
       // 元の内容ストリームを集める（Form XObject の中身にする）
-      const cEnt = page.dict.map.get('/Contents');
-      const refs = !cEnt ? [] : cEnt.v.t === 'ref' ? [cEnt.v] : cEnt.v.t === 'arr' ? cEnt.v.items.filter((x) => x.t === 'ref') : [];
-      let parts;
+      let parts, refs;
       try {
+        refs = await contentRefs(doc, page);
         parts = [];
         for (const r of refs) {
           const so = await doc.get(r.num);
@@ -2631,6 +2690,7 @@ details.adv .rin{background:var(--panel)}
           <select id="optDpi" class="sel"><option value="150">150 dpi</option><option value="200" selected>200 dpi</option><option value="300">300 dpi</option></select>
           <label class="schk" title="前後が足りている15mm以下の短い不足で、仕上がり線の内側が明るい（10%未満）ものは、写真のハイライトとみなして不足にしません"><input type="checkbox" id="optLight" checked>明るい部分の短い不足は写真の一部とみなす</label>
           <label class="schk" title="辺に接している画像（スキャンした絵・写真など一枚もの）は、足りない所を細かく分けず、画像の範囲いっぱいを1本の軸で補います"><input type="checkbox" id="optFollow" checked>画像（一枚もの）は配置の範囲でひと続きに補う</label>
+          <label class="schk" title="仕上がり線でちょうど切れている細い罫線（幅 2mm 以下で、仕上がり線から内側へ 3mm 以上まっすぐ続く線）も不足として探します。仕上がり際に触れているだけの文字や点は拾いません"><input type="checkbox" id="optLines" checked>罫線の断ち落としも探す</label>
           <button class="btn" id="btnRerun" disabled>設定を反映して再チェック</button>
         </div>
       </div>
@@ -2864,6 +2924,7 @@ function opts() {
     paperInsetPt: E.mm2pt(Math.max(0, parseFloat($('optPaperInset').value) || 0)),
     cutFringe: $('optCut').checked,       // 絵の端の淡い部分を切る（全ページ・全辺。2026-11-12 中田さん「ボタンだけでよい」）
     follow: $('optFollow').checked,       // 画像（一枚もの）は配置の範囲でひと続きに補う
+    detectLines: $('optLines').checked,   // 罫線の断ち落とし（細い線が仕上がり線で切れている。2026-12-04）
   };
 }
 // 断ち代の量・トンボが無いときの仕上がりを変えたら、仕上がり線・断ち代が変わるのでチェックし直す
@@ -2930,7 +2991,7 @@ $('selMethod').onchange = () => {
   refresh();
 };
 $('optPaperInset').addEventListener('input', updatePaperLabel);
-['optBleed', 'optTol', 'optWhite', 'optMinLen', 'optStep', 'optDpi', 'optLight', 'optPaperInset', 'optFollow'].forEach((id) => $(id).addEventListener('change', () => {
+['optBleed', 'optTol', 'optWhite', 'optMinLen', 'optStep', 'optDpi', 'optLight', 'optPaperInset', 'optFollow', 'optLines'].forEach((id) => $(id).addEventListener('change', () => {
   if (!S.pages.length) return;
   $('btnRerun').disabled = false; $('btnRerun').textContent = '設定を反映して再チェック（変更あり）';
 }));
@@ -3250,6 +3311,10 @@ function segNote(e, short) {
   const g = e.segments || [];
   // 絵柄の端が斜めに仕上がりの内側へ食い込んでいる（傾いた画像など）。1mm 以上の長さがあるときだけ知らせる
   const tilt = e.intrudedPt > E.mm2pt(1) ? (short ? '（食い込み）' : '・仕上がり内へ斜めに食い込み') : '';
+  // 罫線の断ち落とし（細い線が仕上がり線で切れている。2026-12-04）
+  const nl = g.filter((x) => x.line).length;
+  if (nl && nl === g.length) return short ? (nl > 1 ? `（罫線${nl}本）` : '（罫線）') : `罫線の断ち落とし${nl > 1 ? ` ${nl}本` : ''}`;
+  if (nl && !short) return `${g.length}か所（うち罫線 ${nl}本）・${mm1(Math.min(...g.map((x) => e.needPt - x.extPt)))}〜${mm1(Math.max(...g.map((x) => e.needPt - x.extPt)))}mm 不足` + tilt;
   if (g.length > 1) return (short ? `（${g.length}か所）` : `${g.length}か所・${mm1(Math.min(...g.map((x) => e.needPt - x.extPt)))}〜${mm1(Math.max(...g.map((x) => e.needPt - x.extPt)))}mm 不足`) + tilt;
   if (e.partial) return (short ? '（一部）' : `一部 ${Math.round(E.pt2mm(g[0].lenPt))}mm の区間`) + tilt;
   return tilt.replace(/^・/, '');

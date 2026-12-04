@@ -1851,15 +1851,16 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
    * @param img RGBA（analyzeEdges と同じ）  @param geom {view, scale}
    * @returns {{trim, bleed, corners}|{error:string}}  trim・bleed は pt（原点左下）
    */
-  function detectMarks(img, geom, o) {
+  /* 両側が白い細い線（トンボの候補）を縦・横それぞれ拾う（detectMarks・detectSingleMarks 共通） */
+  function markLines(img, geom, o) {
     o = o || {};
     const { data, width: W, height: H } = img;
-    const { view, scale: s } = geom;
+    const { scale: s } = geom;
     const pmm = s * MM;                                   // 1mm あたりの px
     const DARK = o.markInk ?? 30, LIGHT = o.markLight ?? 12;
     const off = Math.max(3, Math.round(0.4 * pmm));      // 線の両側をこれだけ離れて見る（線の太さ 0.4mm くらいまで）
     const gap = Math.max(2, Math.round(0.5 * pmm));      // 交わる線で途切れる分はつなぐ
-    const minLen = 3 * pmm, tol = (o.markTolMm ?? 1) * pmm;
+    const minLen = 3 * pmm;
     const ink = (x, y) => {
       if (x < 0 || y < 0 || x >= W || y >= H) return 0;
       const i = (y * W + x) * 4, a = data[i + 3];
@@ -1892,7 +1893,13 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       }
       return out;
     }
-    const V = lines(true), Hz = lines(false);
+    return { V: lines(true), Hz: lines(false), pmm, W, H, tol: (o.markTolMm ?? 1) * pmm };
+  }
+
+  function detectMarks(img, geom, o) {
+    o = o || {};
+    const { view, scale: s } = geom;
+    const { V, Hz, pmm, W, H, tol } = markLines(img, geom, o);
     const corner = (cx, cy) => {
       const vs = V.filter((v) => (cx === 'l' ? v.c < W / 2 : v.c > W / 2) && (cy === 't' ? v.a1 < H / 2 : v.a0 > H / 2));
       const hs = Hz.filter((h) => (cy === 't' ? h.c < H / 2 : h.c > H / 2) && (cx === 'l' ? h.a1 < W / 2 : h.a0 > W / 2));
@@ -2010,6 +2017,139 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     };
   }
 
+  /* ---------- 1本トンボ・トンボの無い書き出し（2026-11-12） ----------
+     二重トンボのほかに、次の書き出しにも対応する（中田さん）。
+      ・仕上がり位置の1本トンボ（四隅のL字。西洋式のように仕上がりから離れたものも、線の延長が仕上がり線ならよい）
+        → 仕上がり線をトンボから求め、補うときはトンボを消して（白で覆って）断ち代を足し、用紙を断ち代の外端に切りそろえる
+      ・仕上がりでカット済み（用紙＝仕上がり）、仕上がり＋断ち代でトンボなし（用紙の各辺から決まった幅の内側が仕上がり）
+        → 画像からは分からないので、利用者が「トンボが無いときの仕上がり」で選ぶ（paperTrim） */
+
+  /** 四隅の1本トンボ（仕上がり線の延長上の線）から仕上がりを求める。二重トンボが見つからなかったページだけで使う。
+   *  各隅で「縦の線（x＝仕上がりの左右）は仕上がりの天地の線より内へ入らない・横の線も同じ」で、隅との間が 6mm 以内のもの。
+   *  候補が複数あるときは一番内側（二重トンボの外側の線と内側の線を取り違えない。内側＝仕上がり線）。
+   *  @returns {{trim, erase:[{l,b,r,t}], corners, single:true}|{error}}  erase = トンボの線の範囲（pt）。補うときに白で覆う */
+  function detectSingleMarks(img, geom, o) {
+    o = o || {};
+    const { view, scale: s } = geom;
+    const { V, Hz, pmm, W, H, tol } = markLines(img, geom, o);
+    const corner = (cx, cy) => {
+      const vs = V.filter((v) => (cx === 'l' ? v.c < W * 0.45 : v.c > W * 0.55) && (cy === 't' ? v.a1 < H * 0.45 : v.a0 > H * 0.55));
+      const hs = Hz.filter((h) => (cy === 't' ? h.c < H * 0.45 : h.c > H * 0.55) && (cx === 'l' ? h.a1 < W * 0.45 : h.a0 > W * 0.55));
+      let best = null;
+      for (const v of vs) for (const h of hs) {
+        const vEnd = cy === 't' ? v.a1 : v.a0, hEnd = cx === 'l' ? h.a1 : h.a0;     // 内側の端
+        const dv = cy === 't' ? h.c - vEnd : vEnd - h.c, dh = cx === 'l' ? v.c - hEnd : hEnd - v.c;   // 隅までの隙間（px）
+        if (dv < -tol || dh < -tol || dv > 6 * pmm || dh > 6 * pmm) continue;
+        const d = (cx === 'l' ? v.c : W - v.c) + (cy === 't' ? h.c : H - h.c);
+        if (!best || d > best.d) best = { d, x: v.c, y: h.c, v, h, gapV: Math.max(0, dv), gapH: Math.max(0, dh) };
+      }
+      return best;
+    };
+    const C = { tl: corner('l', 't'), tr: corner('r', 't'), bl: corner('l', 'b'), br: corner('r', 'b') };
+    const miss = Object.keys(C).filter((k) => !C[k]);
+    if (miss.length) return { error: '1本トンボも見つかりません（' + miss.map((k) => ({ tl: '左上', tr: '右上', bl: '左下', br: '右下' })[k]).join('・') + '）' };
+    const agree = 0.5 * pmm;
+    if (Math.abs(C.tl.x - C.bl.x) > agree || Math.abs(C.tr.x - C.br.x) > agree || Math.abs(C.tl.y - C.tr.y) > agree || Math.abs(C.bl.y - C.br.y) > agree)
+      return { error: '四隅の1本トンボの位置がそろいません' };
+    const X = (px) => view.l + (px + 0.5) / s, Y = (px) => view.t - (px + 0.5) / s;
+    const trim = { l: X((C.tl.x + C.bl.x) / 2), r: X((C.tr.x + C.br.x) / 2), t: Y((C.tl.y + C.tr.y) / 2), b: Y((C.bl.y + C.br.y) / 2) };
+    if (!(trim.r - trim.l > mm2pt(20) && trim.t - trim.b > mm2pt(20))) return { error: '1本トンボから求めた仕上がりが小さすぎます' };
+    // 消す範囲：線の外接矩形を 0.3mm 広げる（アンチエイリアス・線端の形の分）
+    const pad = mm2pt(0.3), erase = [];
+    const rectOf = (L, vert) => {
+      const c0 = L.cMin - 1, c1 = L.cMax + 1;
+      const r = vert ? { l: X(c0) - 0.5 / s, r: X(c1) + 0.5 / s, t: Y(L.a0) + 0.5 / s, b: Y(L.a1) - 0.5 / s }
+        : { l: X(L.a0) - 0.5 / s, r: X(L.a1) + 0.5 / s, t: Y(c0) + 0.5 / s, b: Y(c1) - 0.5 / s };
+      return { l: r.l - pad, r: r.r + pad, b: r.b - pad, t: r.t + pad };
+    };
+    const corners = {};
+    for (const k of ['tl', 'tr', 'bl', 'br']) { erase.push(rectOf(C[k].v, true), rectOf(C[k].h, false)); corners[k] = { gapV: C[k].gapV / s, gapH: C[k].gapH / s }; }
+    return { trim, erase, corners, single: true };
+  }
+
+  /* 窓の画像で、位置 pos(pt) の縦線（vert）／横線の中心を、帯 [s0,s1](pt) の範囲だけで測る（refineSingleMarks 用） */
+  function lineCentroid(w, vert, pos, s0, s1) {
+    const half = mm2pt(0.4);
+    const { img, view, scale: s } = w, { data, width: Wd, height: Ht } = img;
+    const toI = (pt) => (vert ? (pt - view.l) * s : (view.t - pt) * s);
+    const toA = (pt) => (vert ? (view.t - pt) * s : (pt - view.l) * s);
+    const c0 = Math.max(0, Math.floor(Math.min(toI(pos - half), toI(pos + half)))), c1 = Math.min((vert ? Wd : Ht) - 1, Math.ceil(Math.max(toI(pos - half), toI(pos + half))));
+    const a0 = Math.max(0, Math.ceil(Math.min(toA(s0), toA(s1)))), a1 = Math.min((vert ? Ht : Wd) - 1, Math.floor(Math.max(toA(s0), toA(s1))));
+    if (a1 - a0 < 3 || c1 <= c0) return null;
+    const v = (c, a) => { const x = vert ? c : a, y = vert ? a : c, i = (y * Wd + x) * 4; return Math.max(255 - data[i], 255 - data[i + 1], 255 - data[i + 2]) * (data[i + 3] / 255); };
+    let side = 0; for (const c of [c0, c1]) for (let a = a0; a <= a1; a++) side = Math.max(side, v(c, a));
+    if (side > 24) return null;
+    let sw = 0, sc = 0;
+    for (let c = c0; c <= c1; c++) for (let a = a0; a <= a1; a++) { const q = v(c, a); sw += q; sc += q * c; }
+    if (sw < 255 * (a1 - a0) * 0.2) return null;
+    const ci = sc / sw + 0.5;
+    return vert ? view.l + ci / s : view.t - ci / s;
+  }
+  /** 1本トンボの四隅の窓（pt）。線の、隅から離れた 0.4〜2.5mm の所（相手の線と交わらない所）だけを測る */
+  function singleMarkWindows(m, media) {
+    const T = m.trim, out = {};
+    for (const k of ['tl', 'tr', 'bl', 'br']) {
+      const L = k[1] === 'l', Tp = k[0] === 't', g = m.corners[k];
+      const gx = g.gapH + mm2pt(2.6), gy = g.gapV + mm2pt(2.6), e = mm2pt(0.6);
+      const w = { l: L ? T.l - gx : T.r - e, r: L ? T.l + e : T.r + gx, b: Tp ? T.t - e : T.b - gy, t: Tp ? T.t + gy : T.b + e };
+      out[k] = media ? intersect(w, media) : w;
+    }
+    return out;
+  }
+  function refineSingleMarks(m, imgs) {
+    const T = m.trim, got = { x: {}, y: {} };
+    for (const k of ['tl', 'tr', 'bl', 'br']) {
+      const w = imgs[k]; if (!w) return null;
+      const L = k[1] === 'l', Tp = k[0] === 't', g = m.corners[k];
+      const xT = L ? T.l : T.r, yT = Tp ? T.t : T.b;
+      const yb = Tp ? [yT + g.gapV + mm2pt(0.4), yT + g.gapV + mm2pt(2.5)] : [yT - g.gapV - mm2pt(2.5), yT - g.gapV - mm2pt(0.4)];
+      const xb = L ? [xT - g.gapH - mm2pt(2.5), xT - g.gapH - mm2pt(0.4)] : [xT + g.gapH + mm2pt(0.4), xT + g.gapH + mm2pt(2.5)];
+      got.x[k] = lineCentroid(w, true, xT, ...yb); got.y[k] = lineCentroid(w, false, yT, ...xb);
+    }
+    const two = (o, a, b, old) => {
+      const v = [o[a], o[b]].filter((x) => x != null);
+      if (!v.length) return old;
+      const r = v.reduce((p, q) => p + q, 0) / v.length;
+      return Math.abs(r - old) < mm2pt(0.3) ? r : old;
+    };
+    return Object.assign({}, m, { trim: { l: two(got.x, 'tl', 'bl', T.l), r: two(got.x, 'tr', 'br', T.r), t: two(got.y, 'tl', 'tr', T.t), b: two(got.y, 'bl', 'br', T.b) }, refined: true });
+  }
+
+  /** トンボの無いページの仕上がり（利用者の指定）。mode = 'paper'（用紙＝仕上がり）／'inset'（用紙の各辺から insetPt 内側） */
+  function paperTrim(boxes, mode, insetPt) {
+    const P = boxes.crop || boxes.media;
+    if (mode === 'paper') return { l: P.l, b: P.b, r: P.r, t: P.t };
+    if (mode === 'inset') { const d = insetPt || 0; return { l: P.l + d, b: P.b + d, r: P.r - d, t: P.t - d }; }
+    return null;
+  }
+
+  /**
+   * 判定・補正に使う断ち代の外枠（用紙で切り詰めない）。
+   *   amountPt を指定すると、BleedBox に関係なく仕上がり＋amountPt にそろえる（「断ち代の量」3mm／5mm）。
+   *   指定しなければ BleedBox（無ければ defaultPt）。
+   * grow = 用紙（MediaBox）が断ち代の外枠より小さい＝補うときに用紙を広げる必要がある
+   */
+  function targetBleed(boxes, trim, amountPt, defaultPt) {
+    const T = trim || boxes.trim, M = boxes.media;
+    const b = amountPt ? { l: T.l - amountPt, b: T.b - amountPt, r: T.r + amountPt, t: T.t + amountPt }
+      : boxes.bleed && boxes.hasBleed ? intersect(boxes.bleed, M)
+      : { l: T.l - defaultPt, b: T.b - defaultPt, r: T.r + defaultPt, t: T.t + defaultPt };
+    const e = 0.01;
+    const grow = b.l < M.l - e || b.b < M.b - e || b.r > M.r + e || b.t > M.t + e;
+    return { bleed: b, grow };
+  }
+
+  /** 画像の矩形（pt）を白にする（判定の前に、消すトンボを絵柄と数えないように） */
+  function whiteOut(img, geom, rects) {
+    const { data, width: W, height: H } = img, { view, scale: s } = geom;
+    for (const r of rects || []) {
+      const x0 = Math.max(0, Math.floor((r.l - view.l) * s)), x1 = Math.min(W, Math.ceil((r.r - view.l) * s));
+      const y0 = Math.max(0, Math.floor((view.t - r.t) * s)), y1 = Math.min(H, Math.ceil((view.t - r.b) * s));
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * W + x) * 4; data[i] = data[i + 1] = data[i + 2] = data[i + 3] = 255; }
+    }
+    return img;
+  }
+
   /* ---------- 辺の役割 ---------- */
 
   /**
@@ -2033,6 +2173,53 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
   }
 
   /* ---------- 実測 ---------- */
+
+  const INTRUDE_PT = 1.5 * 72 / 25.4;   // 食い込みとして補う上限（1.5mm）。これより深い白は意図した余白とみなす
+
+  /* 仕上がり線の内側が白い列で、内側 maxPx 以内に絵柄の端があるか。
+     あれば、その端の位置（仕上がり線から外へ px・負の値）を返す。無ければ NaN。
+     細い線（罫など）を拾わないよう、端から内側へ thickPx（0.3mm 相当）続けて絵柄であること */
+  function intrusionAt(inked, horiz, edgeIdx, edgePx, out, a, maxPx, thickPx) {
+    const at = (d) => { let c = 0; for (let j = -1; j <= 1; j++) if (horiz ? inked(a + j, d) : inked(d, a + j)) c++; return c >= 2; };
+    const first = out < 0 ? edgeIdx : edgeIdx - 1;            // 仕上がり線のすぐ内側の画素
+    for (let k = 0; k <= maxPx; k++) {
+      const d = first - out * k;
+      if (!at(d)) continue;
+      for (let j = 1; j <= thickPx; j++) if (!at(d - out * j)) return NaN;   // すぐ途切れる＝細い線。食い込みではない
+      // 端の画素の外側の境目（仕上がり線から外へ）。0.5px 内側へ寄せる（隙間より重なりの側に倒す）
+      return (out < 0 ? edgePx - d : d + 1 - edgePx) - 0.5;
+    }
+    return NaN;
+  }
+
+  /* ---------- 淡い縁（2026-11-12 ゆめのつばさ p.7） ----------
+     スキャンした絵や紙の絵は、絵の終わりぎわが淡く（濃さ 1〜10% ほど）なっていることがある。0%以外は絵柄とみなすので、
+     今は淡い縁ごと「絵柄」と数え、反転でも淡い縁が断ち代に写って白っぽい筋になる。淡い縁の幅は場所で違うので、
+     判定でも 0.5mm の段差ごとに細かく区間が割れていた（「絵柄の明るさで分割される」）。
+     ここでは、列ごとに外端から内へたどり、内側の絵柄（外端から FRINGE_MAX〜+0.5mm 奥の平均）の 75% の濃さに届くまでを
+     淡い縁とする。内側の絵柄が薄い（16%未満）列は淡い縁を見ない（明るい写真・地色は切らない）。
+     「半分の濃さ」だと、淡い縁から濃い所へ移る途中（50〜70%）が軸のすぐ外に残り、角の続き（同じ位置を縦に写す）で
+     淡い線になった（p.7 の左上）。内側の 75% に届く所を濃い所の端とする。
+     淡い縁を切るかどうかは辺ごとに利用者が選ぶ（o.cutFringe）。既定は切らない（判定はこれまでどおり） */
+  const FRINGE_INK = 64, FRINGE_SOLID = 0.75, FRINGE_MAX = mm2pt(1.5), FRINGE_REF = mm2pt(0.5), FRINGE_MIN_REF = 40, FRINGE_MIN = mm2pt(0.25);
+  /* 外端の画素 p0 から内へたどって、淡い縁の幅（px）を返す。無ければ 0。
+     avg(p) = 位置 p の辺に沿った数列の平均の濃さ、out = 外向き（±1）、s = px/pt */
+  function fringeWalk(avg, p0, out, s) {
+    const maxPx = Math.round(FRINGE_MAX * s), refPx = Math.max(2, Math.round(FRINGE_REF * s));
+    let ref = 0;
+    for (let j = 0; j < refPx; j++) ref += avg(p0 - out * (maxPx + j));
+    ref /= refPx;
+    if (ref < FRINGE_MIN_REF) return 0;
+    // 淡い縁とみなすのは濃さ 25% 未満だけ（それより濃い所はちゃんとした絵柄として残す。2026-11-12「淡い部分も絵柄があるところは残して」）
+    const thr = Math.min(ref * FRINGE_SOLID, FRINGE_INK), run = Math.max(1, Math.round(mm2pt(0.1) * s));
+    for (let j = 0; j <= maxPx; j++) {
+      let m = 0; for (let r = 0; r < run; r++) m += avg(p0 - out * (j + r));
+      // 濃い所に届いた所からさらに 0.1mm 内側までを切る（移り変わりの途中の少し薄い所を軸の外に残さない）
+      if (m / run >= thr) return j >= Math.round(FRINGE_MIN * s) ? j + Math.round(mm2pt(0.1) * s) : 0;
+    }
+    return 0;
+  }
+  const sideOpt = (v, side) => (v && typeof v === 'object' ? !!v[side] : !!v);
 
   /* 長さが min 未満の区間を、隣の区間に吸収する（いちばん短いものから順に）。
      near=true のときは値が近い方の隣へ（段差の区切り用）、それ以外は両隣と一緒にまとめる */
@@ -2086,6 +2273,10 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     const lightAsPhoto = o.lightAsPhoto ?? true;
     const lightMaxPt = o.lightMaxPt ?? mm2pt(15);   // この長さ以下の区間だけ
     const lightInk = o.lightInk ?? 26;              // 内側の平均の濃さがこれ未満（≒10%）なら明るい
+    // 傾いて置かれた画像などで、絵柄の端が斜めに仕上がり線の内側へ食い込んでいる列。
+    // 0.4mm 内側が白なので「仕上がり際が白（補う必要なし）」と見なされ、区間が隅の手前で止まっていた（2026-11-04 p.76）。
+    // 食い込みが intrudePt 以内で、隣の列が「足りない」ときだけ、足りない区間の続きとして扱う
+    const intrudePt = o.intrudePt ?? INTRUDE_PT;
 
     const px = (x) => (x - view.l) * s;
     const py = (y) => (view.t - y) * s;
@@ -2134,6 +2325,14 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       // firstOut 画素の内側の境目が、仕上がり線から外へ何px ずれているか
       const offPx = out > 0 ? edgeIdx - edgePx : edgePx - edgeIdx;
       const covs = new Float32Array(n);      // 端の画素の塗られ具合（0〜1）
+      const intr = new Float32Array(n).fill(NaN);   // 食い込み：元の絵柄の端（仕上がり線から外へ、px、負）。NaN = 食い込みではない
+      const intrPx = Math.round(intrudePt * s);
+      const thickPx = Math.max(2, Math.round(mm2pt(0.3) * s));
+      const inkIn = (a) => intrusionAt(inked, horiz, edgeIdx, edgePx, out, a, intrPx, thickPx);
+      // 淡い縁（NOTES 3章「淡い縁」）。fr = 淡い縁の幅（px）。cutF = この辺は淡い縁を切って判定・補正する
+      const fr = new Float32Array(n);
+      const cutF = sideOpt(o.cutFringe, side), fillIn = sideOpt(o.fillInset, side);
+      const fw = Math.max(1, Math.round(mm2pt(0.1) * s)), frMaxPx = Math.round(FRINGE_MAX * s);
 
       let inkCols = 0;
       for (let i = 0; i < n; i++) {
@@ -2143,7 +2342,7 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
         let sum = 0;
         for (let k = 0; k < inN; k += 2) { const [x, y] = P(probe - out * k, a); sum += inkOf(x, y); }
         inside[i] = sum / Math.ceil(inN / 2);
-        if (!inkedAround(qx, qy, horiz ? 1 : 0, horiz ? 0 : 1)) { ext[i] = Infinity; sub[i] = NaN; continue; }
+        if (!inkedAround(qx, qy, horiz ? 1 : 0, horiz ? 0 : 1)) { ext[i] = Infinity; sub[i] = NaN; intr[i] = inkIn(a); continue; }
         inkCols++;
         let last = -1, gap = 0;
         for (let k = 0; k < needPx + 2; k++) {
@@ -2153,6 +2352,23 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
           if (hit) { last = k; gap = 0; } else if (++gap > gapPx) break;
         }
         ext[i] = last + 1;
+        {
+          const avg = (d) => { let m = 0; for (let j = -fw; j <= fw; j++) { const [x, y] = P(d, a + j); m += inkOf(x, y); } return m / (2 * fw + 1); };
+          // 淡い縁は断ち代の外端をまたぐこともあるので、外端より FRINGE_MAX 先まで絵柄の終わりを探す。
+          // それより先まで絵柄が続く列（端が無い）は見ない。fr は「断ち代の中に残る淡い縁」の幅（外端より外の分は数えない）
+          let lastF = last;
+          if (last >= needPx) {
+            let g2 = 0;
+            for (let k = needPx + 2; k < needPx + 2 + frMaxPx; k++) {
+              const d = firstOut + out * k; let hit = false;
+              for (let j = -1; j <= 1 && !hit; j++) { const [x, y] = P(d, a + j); hit = inked(x, y); }
+              if (hit) { lastF = k; g2 = 0; } else if (++g2 > gapPx) break;
+            }
+            if (lastF >= needPx + frMaxPx) lastF = -2;
+          }
+          const f = lastF === -2 ? 0 : fringeWalk(avg, lastF >= 0 ? firstOut + out * lastF : firstOut - out, out, s);
+          fr[i] = f > 0 ? Math.max(0, f - (lastF - last)) : 0;
+        }
         // 端の画素の塗られ具合（アンチエイリアスの濃さ ÷ 1つ内側の画素の濃さ）で、端を1画素より細かく求める。
         // 判定（ext）には使わない。補正で「元の絵柄の端」からクリップするためだけに使う（重ねない・隙間を作らない）
         const colInk = (d) => { let m = 0; for (let j = -1; j <= 1; j++) { const [x, y] = P(d, a + j); m = Math.max(m, inkOf(x, y)); } return m; };
@@ -2170,9 +2386,99 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
         const aa = cnt > 0 && mid / cnt >= 0.2;
         for (let i = 0; i < n; i++) if (!isNaN(sub[i])) sub[i] = Math.max(0, sub[i] + (!aa && covs[i] >= 0.99 ? 0.5 : covs[i]));
       }
+      // 淡い縁の集計（切るかどうかに関わらず出す。画面のアラート用）
+      let fringe = null;
+      {
+        let fin = 0; const ws = []; let gain = 0;
+        const needLim0 = needPx - tolPt * s;
+        for (let i = 0; i < n; i++) {
+          if (ext[i] === Infinity) continue;
+          fin++;
+          if (fr[i] > 0) { ws.push(fr[i] / s); if (ext[i] >= needLim0 && ext[i] - fr[i] < needLim0) gain++; }
+        }
+        ws.sort((x, y) => x - y);
+        if (fin && ws.length / fin >= 0.15) fringe = { ratio: ws.length / fin, medPt: percentile(ws, 0.5), maxPt: percentile(ws, 0.95), gainRatio: gain / n, cut: cutF };
+      }
+      // 淡い縁を切る：外端から淡い縁の幅だけ内側を「濃い所の端」にし、判定と反転の軸に使う（仕上がり線の内側へ入ってもよい。食い込みと同じ扱い）
+      if (cutF) for (let i = 0; i < n; i++) {
+        if (ext[i] === Infinity || !(fr[i] > 0)) continue;
+        const k1 = ext[i] - fr[i];                       // 濃い所の外端（firstOut の内側の境目から外へ px）
+        ext[i] = Math.max(0, k1);
+        sub[i] = Math.max(-intrPx, k1 + offPx - 0.5);    // 0.5px 内側へ（淡い縁を残さない側）
+      }
+      // subE = 補う範囲の内側の境目（今ある絵柄の端。淡い縁を切る辺は濃い所の端）。2026-11-12 から透明効果の無いページも
+      // ここから外だけに描く（中田さん「もともとある部分も含めて消されて反転されるのは良くない。斜めの部分も淡い部分も、
+      // 絵柄があるところは残して」）。今は sub と同じ。軸（sub）と分けておけるようにしてある
+      const subE = Float32Array.from(sub);
+
+      // 食い込みの列を、隣の「足りない」列から両方向へつなぐ（断ち代 0 として扱い、端は仕上がり線の内側）
+      let intruded = 0, inset = null;
+      {
+        const needLim0 = needPx - tolPt * s;
+        const shortCol = (i) => ext[i] !== Infinity && ext[i] < needLim0;
+        const grow = (i) => { ext[i] = 0; sub[i] = subE[i] = intr[i]; inkCols++; intruded++; };
+        for (let i = 1; i < n; i++) if (ext[i] === Infinity && !isNaN(intr[i]) && shortCol(i - 1)) grow(i);
+        for (let i = n - 2; i >= 0; i--) if (ext[i] === Infinity && !isNaN(intr[i]) && shortCol(i + 1)) grow(i);
+        // 残った「仕上がり線のわずかに内側で絵柄が終わる」列（隣が足りないわけではないもの）。
+        // 既定では補わず、アラートで知らせる（2026-11-12 中田さん「アラートとチェックで確認しながら」）。
+        // fillInset のときだけ、足りない（断ち代 0）として補う
+        const runMin = Math.max(3, Math.round(minRunPt * s));
+        let len = 0, deep = 0, runs = 0;
+        for (let i = 0; i < n;) {
+          if (!(ext[i] === Infinity && !isNaN(intr[i]))) { i++; continue; }
+          let j = i; while (j + 1 < n && ext[j + 1] === Infinity && !isNaN(intr[j + 1])) j++;
+          if (j - i + 1 >= runMin) {
+            len += j - i + 1; runs++;
+            for (let q = i; q <= j; q++) { deep = Math.max(deep, -intr[q]); if (fillIn) grow(q); }
+          }
+          i = j + 1;
+        }
+        if (len) inset = { lenPt: len / s, depthPt: deep / s, runs, fill: fillIn };
+      }
+
+      // --- 罫線の断ち落とし（2026-12-04 FM60DMK の取説）---
+      // 仕上がり線でちょうど切れた細い罫線（0.25pt）は、上の判定では見えない：仕上がり線の内側を 3px 平均で見る（1画素の線は白）、
+      // 絵柄のある列が 3% 未満の辺は余白、5mm 未満の区間は前後に吸収。これらの値は網点・写真のためのものなので変えず、
+      // 「仕上がり線のすぐ内側から内へ lineMinPt 以上まっすぐ続く、幅 lineMaxPt 以下の絵柄」を別に探して不足の区間にする。
+      // 仕上がり際に触れているだけの文字や点は、内へ続かないので拾わない
+      const lineRuns = [];
+      if (o.detectLines ?? true) {
+        const lineMinPx = Math.max(3, Math.round((o.lineMinPt ?? mm2pt(3)) * s));
+        const lineMaxPx = Math.max(1, Math.round((o.lineMaxPt ?? mm2pt(2)) * s));
+        const needLimL = needPx - tolPt * s;
+        const firstIn = firstOut - out;            // 仕上がり線のすぐ内側の画素
+        const P2 = (d, aa) => (horiz ? [aa, d] : [d, aa]);
+        // 列 a で、仕上がり線のすぐ内側（1画素の遊び）から内へ絵柄がひと続きに lineMinPx 続くか
+        const reachIn = (a) => {
+          for (const st of [firstIn, firstIn - out]) {
+            let k = 0;
+            for (; k < lineMinPx; k++) { const [x, y] = P2(st - out * k, a); if (!inked(x, y)) break; }
+            if (k >= lineMinPx) return true;
+          }
+          return false;
+        };
+        for (let i = 0; i < n;) {
+          if (!reachIn(a0 + i)) { i++; continue; }
+          let j = i; while (j + 1 < n && reachIn(a0 + j + 1)) j++;
+          if (j - i + 1 <= lineMaxPx) {
+            // 仕上がり線の外へ出ている幅（線のどの列でもよい。網点の隙間も同じく見る）
+            let last = -1;
+            for (let a = a0 + i; a <= a0 + j; a++) {
+              let gap = 0;
+              for (let k = 0; k < needPx + 2; k++) {
+                const [x, y] = P2(firstOut + out * k, a);
+                if (inked(x, y)) { last = Math.max(last, k); gap = 0; } else if (++gap > gapPx) break;
+              }
+            }
+            const e1 = last + 1;
+            if (e1 < needLimL) lineRuns.push({ s: i, e: j, ext: e1 });
+          }
+          i = j + 1;
+        }
+      }
 
       const inkRatio = n ? inkCols / n : 0;
-      if (inkRatio < minInkRatio) { res[side] = { status: 'margin', needPt, inkRatio }; continue; }
+      if (inkRatio < minInkRatio && !lineRuns.length) { res[side] = { status: 'margin', needPt, inkRatio, fringe, inset }; continue; }
 
       // --- 足りている／足りないの区間に分ける（短い区間は前後に吸収して、細かく割らない） ---
       const needLim = needPx - tolPt * s;
@@ -2225,6 +2531,9 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
           if (pr && pr.v === b) pr.e = r.s + i; else parts.push({ v: b, s: r.s + i, e: r.s + i });
         }
         parts = absorb(parts, Math.max(minRunPx, Math.round(minSegPt * s)), true);
+        // 淡い縁を切る辺（スキャンした絵など）は、端が波打っていて 0.5mm の段差で細かく割れ、区間ごとに軸がずれて継ぎ目が出る。
+        // 続いている「足りない」区間は1つにまとめ、1本の（傾いた）軸で補う（2026-11-12「明るさで分割される」）
+        if (cutF && parts.length > 1) parts = [{ v: 0, s: parts[0].s, e: parts[parts.length - 1].e }];
         for (const q of parts) {
           const vals = [];
           for (let i = q.s; i <= q.e; i++) if (ext[i] !== Infinity) vals.push(ext[i]);
@@ -2234,6 +2543,46 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
           segsPx.push({ s: q.s, e: q.e, lo, med });
         }
       }
+      // 画像（一枚もの）の範囲をフォローする：辺に接する画像の範囲の中の「足りない」区間を1つにまとめ、画像の範囲いっぱいにする
+      // （2026-11-12。スキャンした絵・写真の端は波打っていて、足りない／足りているが細かく入れ替わり、区間ごとに軸がずれて継ぎ目が出た）
+      let followed = 0;
+      if (o.objects && o.objects.length && segsPx.length) {
+        const e5 = mm2pt(0.5), in5 = mm2pt(5);
+        const reach = (R) => side === 'top' ? R.t >= trim.t - e5 && R.b < trim.t - in5 : side === 'bottom' ? R.b <= trim.b + e5 && R.t > trim.b + in5
+          : side === 'left' ? R.l <= trim.l + e5 && R.r > trim.l + in5 : R.r >= trim.r - e5 && R.l < trim.r - in5;
+        const idx = (v) => (horiz ? (v - view.l) * s - a0 : (view.t - v) * s - a0);
+        const objs = o.objects.filter(reach).map((R) => {
+          const u = horiz ? [idx(R.l), idx(R.r)] : [idx(R.t), idx(R.b)];
+          return { i0: Math.max(0, Math.ceil(Math.min(...u))), i1: Math.min(n - 1, Math.floor(Math.max(...u)) - 1) };
+        }).filter((q) => q.i1 - q.i0 + 1 >= minRunPx).sort((p1, p2) => (p2.i1 - p2.i0) - (p1.i1 - p1.i0));
+        const needLim1 = needPx - tolPt * s;
+        for (const q of objs) {
+          const mid = (g) => (g.s + g.e) / 2;
+          const grp = segsPx.filter((g) => !g.obj && mid(g) >= q.i0 && mid(g) <= q.i1);
+          if (!grp.length) continue;
+          let s0 = q.i0, s1 = q.i1;
+          // 画像の外の区間・すでにまとめた区間とは重ねない
+          for (const g of segsPx) if (!grp.includes(g)) { if (mid(g) < q.i0 || g.obj && g.e < mid(grp[0])) s0 = Math.max(s0, g.e + 1); else s1 = Math.min(s1, g.s - 1); }
+          if (s1 - s0 + 1 < minRunPx) continue;
+          const all = [], sh = [];
+          for (let i = s0; i <= s1; i++) if (ext[i] !== Infinity) { all.push(ext[i]); if (ext[i] < needLim1) sh.push(ext[i]); }
+          all.sort((x, y) => x - y); sh.sort((x, y) => x - y);
+          const lo = all.length ? all[Math.floor(0.03 * (all.length - 1))] : 0, med = sh.length ? sh[sh.length >> 1] : all.length ? all[all.length >> 1] : 0;
+          for (const g of grp) segsPx.splice(segsPx.indexOf(g), 1);
+          segsPx.push({ s: s0, e: s1, lo, med, obj: true });
+          segsPx.sort((x, y) => x.s - y.s);
+          followed++;
+        }
+      }
+      // 罫線の断ち落とし：ほかの区間と重ならないものだけ、1本ずつ区間にする（両端は下で 2.5px 広がる）
+      let lines = 0;
+      for (const L of lineRuns) {
+        if (segsPx.some((g) => g.s <= L.e + 3 && g.e >= L.s - 3)) continue;
+        for (let i = L.s; i <= L.e; i++) { ext[i] = L.ext; if (isNaN(sub[i])) sub[i] = subE[i] = L.ext + offPx; }
+        segsPx.push({ s: L.s, e: L.e, lo: L.ext, med: L.ext, line: true });
+        lines++;
+      }
+      if (lines) segsPx.sort((x, y) => x.s - y.s);
       const toPt = (i) => (horiz ? (a0 + i) / s + view.l : view.t - (a0 + i) / s);   // 画素 i の始まりの境目（pt）
       // 区間の両端（画素の境目の番号、小数あり）：辺の端に接していれば仕上がり線の端まで。
       // 「足りている」区間との境目は2px広げる（測定は両隣の列も見ているので、境目に髪の毛ほどの白が残らないように）。
@@ -2250,14 +2599,14 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
           core: ord(tEnd(q.s), tEnd(q.e + 1)),                  // 実際に足りない列の範囲（軸の当てはめに使う）
           extPt: q.med / s,                                     // この区間の今ある断ち代（中央値）
           keepPt: Math.max(0, q.lo / s - 1 / s - mm2pt(0.05)),  // 下の shapeSegments で軸から決め直す
-          atStart: q.s === 0, atEnd: q.e === n - 1,
+          atStart: q.s === 0, atEnd: q.e === n - 1, obj: !!q.obj, line: !!q.line,
         };
       });
       // 元の絵柄の端（edge）と反転の軸（axis）を、1画素より細かく測った端の位置（sub）から決める
       {
-        const A = [], D = [];
-        for (let i = 0; i < n; i++) { A.push(toPt(i + 0.5)); D.push(sub[i] / s); }
-        shapeSegments(segments, horiz ? A : A.reverse(), horiz ? D : D.reverse(), needPt, 1 / s);
+        const A = [], D = [], DA = [];
+        for (let i = 0; i < n; i++) { A.push(toPt(i + 0.5)); D.push(subE[i] / s); DA.push(sub[i] / s); }
+        shapeSegments(segments, horiz ? A : A.reverse(), horiz ? D : D.reverse(), needPt, 1 / s, horiz ? DA : DA.reverse());
       }
       const finite = []; for (let i = 0; i < n; i++) if (ext[i] !== Infinity) finite.push(ext[i] / s);
       finite.sort((x, y) => x - y);
@@ -2265,7 +2614,7 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       const worst = segments.length ? Math.min(...segments.map((g) => g.extPt)) : null;
       res[side] = {
         status: segments.length ? 'short' : 'ok',
-        needPt, inkRatio, lightDropped,
+        needPt, inkRatio, lightDropped, intrudedPt: intruded / s, fringe, inset, followed, lines,
         shortRatio: shortLen / ((horiz ? trim.r - trim.l : trim.t - trim.b) || 1),   // 足りない区間の長さの割合
         partial: segments.length > 0 && shortLen < 0.97 * (horiz ? trim.r - trim.l : trim.t - trim.b),
         minPt: percentile(finite, 0.05),
@@ -2286,7 +2635,8 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
    *  ・axis：端の並びに直線を当てはめ（斜めの端にも合う）、3% 点まで内側へ寄せ、さらに 1画素＋0.05mm 内側。
    *    接している「足りない」区間がまとめて1本の直線に乗る（ずれ 0.15mm 以内）なら同じ軸にする（斜めの端が段差で区切られても継ぎ目が出ない）
    */
-  function shapeSegments(segments, A, D, needPt, pxPt) {
+  function shapeSegments(segments, A, D, needPt, pxPt, Dax) {
+    Dax = Dax || D;     // 軸は Dax（淡い縁を切る辺は濃い所の端）、edge（補う範囲の内側の境目）は D（今ある絵柄の外端）
     const n = A.length;
     if (!n || !segments.length) return;
     const F = Float64Array.from(D);       // 測れない列は近くの列で埋める
@@ -2299,12 +2649,13 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       let m = Infinity;
       for (let i = Math.max(0, idx(a - stepPt / 2 - pxPt) - 1); i < n && A[i] <= a + stepPt / 2 + pxPt; i++) m = Math.min(m, F[i]);
       if (m === Infinity) m = F[Math.min(n - 1, idx(a))];
-      return Math.max(0, Math.min(m, maxD));
+      return Math.max(-INTRUDE_PT, Math.min(m, maxD));
     };
     const margin = pxPt + mm2pt(0.05);
     const fit = (list) => {
       const xs = [], ys = [];
-      for (const g of list) for (let i = idx(g.core[0]); i < n && A[i] <= g.core[1]; i++) if (!isNaN(D[i])) { xs.push(A[i]); ys.push(Math.min(D[i], maxD)); }
+      // 絵柄が断ち代の外端まである列は、端の位置が分からないので軸の当てはめに使わない（画像の範囲でまとめた区間には足りている列も入る）
+      for (const g of list) for (let i = idx(g.core[0]); i < n && A[i] <= g.core[1]; i++) if (!isNaN(Dax[i]) && Dax[i] < needPt - pxPt) { xs.push(A[i]); ys.push(Dax[i]); }
       if (xs.length < 2) return null;
       const mx = xs.reduce((t, v) => t + v, 0) / xs.length, my = ys.reduce((t, v) => t + v, 0) / ys.length;
       let sxx = 0, sxy = 0; for (let i = 0; i < xs.length; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
@@ -2366,11 +2717,15 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     const needPx = Math.round(needPt * s), gapPx = Math.max(2, Math.round(gapPt * s));
     const a0 = Math.max(0, Math.ceil(horiz ? px(trim.l) : py(trim.t))), a1 = Math.min((horiz ? W : H) - 1, Math.floor(horiz ? px(trim.r) : py(trim.b)));
     const P = (d, aa) => (horiz ? [aa, d] : [d, aa]);
-    const A = [], D = [], covs = [];
+    const A = [], D = [], covs = [], cutD = [];
+    const cutF = sideOpt(o.cutFringe, side), fw = Math.max(1, Math.round(mm2pt(0.1) * s));
     for (let a = a0; a <= a1; a++) {
       let c = 0; for (let k = -1; k <= 1; k++) { const [x, y] = P(probe, a + k); if (inkOf(x, y) > whiteTol) c++; }
       A.push(horiz ? (a + 0.5) / s + view.l : view.t - (a + 0.5) / s);
-      if (c < 2) { D.push(NaN); covs.push(0); continue; }
+      if (c < 2) {
+        const v = intrusionAt((x, y) => inkOf(x, y) > whiteTol, horiz, edgeIdx, edgePx, out, a, Math.round((o.intrudePt ?? INTRUDE_PT) * s), Math.max(2, Math.round(mm2pt(0.3) * s)));
+        D.push(isNaN(v) ? NaN : v / s); covs.push(-1); cutD.push(NaN); continue;
+      }
       let last = -1, gap = 0;
       for (let k = 0; k < needPx + 2; k++) {
         const d = firstOut + out * k; let hit = false;
@@ -2381,18 +2736,40 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       const dl = firstOut + out * last;
       const cov = Math.min(1, Math.max(0, colInk(dl) / Math.max(1, colInk(dl - out))));
       covs.push(cov); D.push(last + offPx);
+      // 淡い縁を切る辺：濃い所の外端（analyzeEdges と同じ数え方）
+      let cd = NaN;
+      if (cutF) {
+        const avg = (d) => { let m = 0; for (let j = -fw; j <= fw; j++) { const [x, y] = P(d, a + j); m += inkOf(x, y); } return m / (2 * fw + 1); };
+        let lastF = last;
+        const frMaxPx = Math.round(FRINGE_MAX * s);
+        if (last >= needPx) {
+          let g2 = 0;
+          for (let k = needPx + 2; k < needPx + 2 + frMaxPx; k++) {
+            const d = firstOut + out * k; let hit = false;
+            for (let j = -1; j <= 1 && !hit; j++) { const [x, y] = P(d, a + j); hit = inkOf(x, y) > whiteTol; }
+            if (hit) { lastF = k; g2 = 0; } else if (++g2 > gapPx) break;
+          }
+          if (lastF >= needPx + frMaxPx) lastF = -2;
+        }
+        const f = lastF === -2 ? 0 : fringeWalk(avg, lastF >= 0 ? firstOut + out * lastF : firstOut - out, out, s);
+        if (f > 0 && lastF + 1 - f < last + 1) cd = Math.max(-Math.round((o.intrudePt ?? INTRUDE_PT) * s), lastF + 1 - f + offPx - 0.5) / s;
+      }
+      cutD.push(cd);
     }
     let mid = 0, cnt = 0;
-    for (let i = 0; i < D.length; i++) if (!isNaN(D[i])) { cnt++; if (covs[i] > 0.02 && covs[i] < 0.99) mid++; }
+    for (let i = 0; i < D.length; i++) if (!isNaN(D[i]) && covs[i] >= 0) { cnt++; if (covs[i] > 0.02 && covs[i] < 0.99) mid++; }
     const aa = cnt > 0 && mid / cnt >= 0.2;
-    for (let i = 0; i < D.length; i++) if (!isNaN(D[i])) D[i] = Math.max(0, D[i] + (!aa && covs[i] >= 0.99 ? 0.5 : covs[i])) / s;
+    for (let i = 0; i < D.length; i++) if (!isNaN(D[i]) && covs[i] >= 0) D[i] = Math.max(0, D[i] + (!aa && covs[i] >= 0.99 ? 0.5 : covs[i])) / s;
+    // Dax = 反転の軸に使う端（淡い縁を切る辺は濃い所の端）。D は今ある絵柄の外端のまま（補うのはその外側だけ）
+    for (let i = 0; i < D.length; i++) if (covs[i] >= 0 && !isNaN(cutD[i])) D[i] = cutD[i];
     if (!horiz) { A.reverse(); D.reverse(); }
-    return { A, D };
+    return { A, D, Dax: D };
   }
 
   /** 補正のための辺の帯（pt）。refineEdges に渡す画像はこの範囲を描けばよい（仕上がり線の 1mm 内側〜断ち代の外端） */
   function stripRect(side, trim, bleed) {
-    const i = mm2pt(1);
+    // 淡い縁の内側の濃さ（外端から FRINGE_MAX＋FRINGE_REF 奥）まで測れるように、仕上がり線の内側をその分含める
+    const i = INTRUDE_PT + FRINGE_MAX + FRINGE_REF + mm2pt(0.5);
     if (side === 'top') return { l: trim.l, r: trim.r, b: trim.t - i, t: bleed.t };
     if (side === 'bottom') return { l: trim.l, r: trim.r, b: bleed.b, t: trim.b + i };
     if (side === 'left') return { l: bleed.l, r: trim.l + i, b: trim.b, t: trim.t };
@@ -2407,9 +2784,9 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
   function refineEdges(edges, side, img, geom, o) {
     const e = edges[side];
     if (!e || e.status !== 'short' || !e.segments || !e.segments.length) return false;
-    const { A, D } = measureEdgeSamples(img, geom, side, o);
+    const { A, D, Dax } = measureEdgeSamples(img, geom, side, o);
     if (!A.length) return false;
-    shapeSegments(e.segments, A, D, e.needPt, 1 / geom.scale);
+    shapeSegments(e.segments, A, D, e.needPt, 1 / geom.scale, Dax);
     e.keepPt = Math.min(...e.segments.map((g) => g.keepPt));
     e.refined = geom.scale * 72;     // 測り直した解像度（dpi）
     return true;
@@ -2439,7 +2816,7 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
    * その外側だけを補う。区間ごとに足りない量が違っていても、それぞれに合わせて補える。
    *   segs[side] = [{a0, a1, keepPt}]  a0〜a1 は辺に沿う座標（天地＝x、左右＝y）
    */
-  function edgeOps(how, T, B, srcPt, keep, segs, exact) {
+  function edgeOps(how, T, B, srcPt, keep, segs, exact, noOverlap) {
     keep = keep || {}; segs = segs || {};
     const span = { top: [T.l, T.r], bottom: [T.l, T.r], left: [T.b, T.t], right: [T.b, T.t] };
     const full = { top: B.t - T.t, bottom: T.b - B.b, left: T.l - B.l, right: B.r - T.r };
@@ -2457,8 +2834,11 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
         const axisD = (aa) => Math.min(ax.o + ax.m * (aa - ax.ref), lim);
         // 元の絵柄の端（ここから外だけに描く）。無ければ軸から
         // exact でないページ（透明効果なし）は軸から描く＝元の絵柄に少し重ねる
-        let edge = exact && g.edge && g.edge.length >= 2 ? g.edge.map(([aa, d]) => [Math.min(Math.max(aa, a0), a1), Math.min(Math.max(d, axisD(aa)), full[k])])
-          : [[a0, Math.max(0, axisD(a0))], [a1, Math.max(0, axisD(a1))]];
+        // 2026-11-12 から、透明効果の無いページも元の絵柄の端（edge）から外だけに描く（今ある絵柄を反転で描き直さない）。
+        // ぴったり接すると画面のアンチエイリアスで継ぎ目に白い筋が見えるので、透明効果の無いページは 0.1mm だけ内側へ重ねる
+        const ovE = exact ? 0 : mm2pt(0.1);
+        let edge = g.edge && g.edge.length >= 2 ? g.edge.map(([aa, d]) => [Math.min(Math.max(aa, a0), a1), Math.min(Math.max(d - ovE, axisD(aa)), full[k])])
+          : [[a0, Math.max(-INTRUDE_PT, axisD(a0))], [a1, Math.max(-INTRUDE_PT, axisD(a1))]];   // 食い込みでは軸が仕上がり線の内側に来る
         const width = full[k] - Math.min(axisD(a0), axisD(a1));
         return { k, a0, a1, axisD, line: (aa) => ax.o + ax.m * (aa - ax.ref), edge, kf: how[k] === 'stretch' ? Math.max(1, width / srcPt) : 1,
           atStart: g.a0 <= span[k][0] + 0.01, atEnd: g.a1 >= span[k][1] - 0.01, ax };
@@ -2521,9 +2901,13 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       const hM = gh && mat(false, outC(kh, gh.axisD(cy)), 0, gh.kf);
       if (gv && gh) {
         const eV = outC(kv, edgeEnd(gv, vEnd)), eH = outC(kh, edgeEnd(gh, hEnd));
-        draw(rectPts(xo, yt, eH, eV), hM);                                    // 左右側の続き
-        draw(rectPts(eH, eV, xt, yo), vM);                                    // 天地側の続き
-        draw(rectPts(xo, eV, eH, yo), [hM[0], 0, 0, vM[3], hM[4], vM[5]]);    // 外側の角（縦横とも折り返す＝点対称）
+        // 透明効果の無いページは、角の矩形を内側へ少し重ねる。端が仕上がり線の内側に食い込んでいると、
+        // 区間と角の境目が仕上がりの中に来て、表示のアンチエイリアスで髪の毛ほどの白い筋が見えるため
+        // 1本トンボを消すページも重ねない（点対称に写す元＝隅の外側にトンボの角があり、仕上がりの内側に写るため）
+        const ov = exact || noOverlap ? 0 : 0.3, ix = kh === 'left' ? ov : -ov, iy = kv === 'top' ? -ov : ov;
+        draw(rectPts(xo, yt + iy, eH + ix, eV), hM);                          // 左右側の続き
+        draw(rectPts(eH, eV + iy, xt + ix, yo), vM);                          // 天地側の続き
+        draw(rectPts(xo, eV + iy, eH + ix, yo), [hM[0], 0, 0, vM[3], hM[4], vM[5]]);    // 外側の角（縦横とも折り返す＝点対称）
       } else if (gv) {
         // 片方だけ：その区間を角まで延ばす（斜めの端・軸もそのまま延長して、元の絵柄と重ねず継ぎ目も出さない）
         const d0 = edgeEnd(gv, vEnd), d1 = Math.min(Math.max(d0 + gv.ax.m * (xo - xt), gv.line(xo)), full[kv]);
@@ -2657,6 +3041,127 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     return '<< ' + out.join(' ') + ' >>';
   }
 
+  /* ---------- 配置された画像の範囲（2026-11-12） ----------
+     スキャンした絵・写真など「一枚もの」の画像は、端が波打っていたり淡かったりして、足りない／足りているが細かく入れ替わり、
+     区間ごとに軸がずれて継ぎ目が出た（中田さん「分割されるのが気になる。画像など一枚ものは配置されているものの範囲をフォローする方がいい」）。
+     ページの内容を読んで、画像（Image XObject）が見えている範囲（配置の変換 × クリップ）をページ座標で返す。
+     analyzeEdges の o.objects に渡すと、辺に接する画像の範囲の中の「足りない」区間を1つにまとめ、画像の範囲いっぱいを1本の軸で補う。
+     クリップは外接矩形で近似（InDesign の枠は矩形がほとんど）。Form の中も 4段まで見る */
+  async function placedImagesAll(buf, pageIndexes) {
+    const K = PDF();
+    const doc = await K.Doc.load(buf);
+    const pages = await doc.pages();
+    const out = {};
+    for (const i of pageIndexes || pages.map((p, j) => j)) {
+      try { out[i] = await placedImagesOf(K, doc, pages[i]); } catch (e) { out[i] = []; }
+    }
+    return out;
+  }
+  /* ページの内容ストリームの参照。/Contents は「ストリームの参照」「参照の配列」のほか、
+     「配列への参照」のこともある（iText の書き出し。2026-12-04 FM60DMK の取説で「内容が空のためスキップ」になった） */
+  async function contentRefs(doc, page) {
+    const cEnt = page.dict.map.get('/Contents');
+    if (!cEnt) return [];
+    if (cEnt.v.t === 'arr') return cEnt.v.items.filter((x) => x.t === 'ref');
+    if (cEnt.v.t !== 'ref') return [];
+    const o = await doc.get(cEnt.v.num);
+    if (o && o.v && o.v.t === 'arr') return o.v.items.filter((x) => x.t === 'ref');
+    return [cEnt.v];
+  }
+  async function placedImagesOf(K, doc, page) {
+    if (!page) return [];
+    const refs = await contentRefs(doc, page);
+    const parts = [];
+    for (const r of refs) { const so = await doc.get(r.num); if (so.v.t === 'stream') parts.push(await doc.streamData(so.v), K.bytes('\n')); }
+    const res = await pageResources(doc, page);
+    const found = [];
+    await scanContent(K, doc, K.concat(parts), res.dict, res.src, [1, 0, 0, 1, 0, 0], null, 0, found, { ops: 0 });
+    return found;
+  }
+  const mmul = (m, c) => [m[0] * c[0] + m[1] * c[2], m[0] * c[1] + m[1] * c[3], m[2] * c[0] + m[3] * c[2], m[2] * c[1] + m[3] * c[3], m[4] * c[0] + m[5] * c[2] + c[4], m[4] * c[1] + m[5] * c[3] + c[5]];
+  const tpt = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const bboxOf = (pts) => { let l = Infinity, b = Infinity, r = -Infinity, t = -Infinity; for (const [x, y] of pts) { l = Math.min(l, x); r = Math.max(r, x); b = Math.min(b, y); t = Math.max(t, y); } return { l, b, r, t }; };
+  async function scanContent(K, doc, data, resDict, resSrc, ctm0, clip0, depth, found, cnt) {
+    if (depth > 4) return;
+    const P = new K.Parser(data);
+    const xo = resDict && resDict.map.get('/XObject') ? await doc.resolve(resDict.map.get('/XObject').v, resSrc) : null;
+    let ctm = ctm0, clip = clip0, path = [], pendingClip = false;
+    const stack = [];
+    let ops = [];
+    let p = 0;
+    while (p < data.length) {
+      p = P.skip(p);
+      if (p >= data.length) break;
+      let r;
+      try { r = P.parse(p); } catch (e) { break; }
+      p = r.end;
+      const v = r.v;
+      if (v.t !== 'kw') { ops.push(v); continue; }
+      const op = v.v, n = (k) => (ops[k] && ops[k].t === 'num' ? ops[k].v : 0);
+      if (++cnt.ops > 2e6) return;
+      if (op === 'q') stack.push({ ctm, clip });
+      else if (op === 'Q') { const g = stack.pop(); if (g) { ctm = g.ctm; clip = g.clip; } }
+      else if (op === 'cm' && ops.length >= 6) ctm = mmul([n(0), n(1), n(2), n(3), n(4), n(5)], ctm);
+      else if (op === 're' && ops.length >= 4) { const x = n(0), y = n(1), w = n(2), h = n(3); path.push(tpt(ctm, x, y), tpt(ctm, x + w, y), tpt(ctm, x, y + h), tpt(ctm, x + w, y + h)); }
+      else if ((op === 'm' || op === 'l') && ops.length >= 2) path.push(tpt(ctm, n(0), n(1)));
+      else if (op === 'c' && ops.length >= 6) path.push(tpt(ctm, n(0), n(1)), tpt(ctm, n(2), n(3)), tpt(ctm, n(4), n(5)));
+      else if ((op === 'v' || op === 'y') && ops.length >= 4) path.push(tpt(ctm, n(0), n(1)), tpt(ctm, n(2), n(3)));
+      else if (op === 'W' || op === 'W*') pendingClip = true;
+      else if (['n', 'f', 'F', 'f*', 'S', 's', 'B', 'B*', 'b', 'b*'].includes(op)) {
+        if (pendingClip && path.length) { const bb = bboxOf(path); clip = clip ? intersect(clip, bb) : bb; }
+        pendingClip = false; path = [];
+      }
+      else if (op === 'ID') {   // インライン画像の中身を飛ばす
+        let q = p + 1; while (q + 2 < data.length && !(data[q] === 0x45 && data[q + 1] === 0x49 && (q + 2 >= data.length || data[q + 2] <= 0x20) && data[q - 1] <= 0x20)) q++;
+        p = q + 2;
+      }
+      else if (op === 'Do' && ops[0] && ops[0].t === 'name' && xo && xo.v.t === 'dict') {
+        const ent = xo.v.map.get(ops[0].v);
+        if (ent && ent.v.t === 'ref') {
+          const ob = await doc.get(ent.v.num);
+          if (ob.v.t === 'stream') {
+            const d = ob.v.dict, st = d.map.get('/Subtype');
+            if (st && st.v.v === '/Image') {
+              let bb = bboxOf([tpt(ctm, 0, 0), tpt(ctm, 1, 0), tpt(ctm, 0, 1), tpt(ctm, 1, 1)]);
+              if (clip) bb = intersect(bb, clip);
+              if (bb.r - bb.l > 1 && bb.t - bb.b > 1) found.push(bb);
+            } else if (st && st.v.v === '/Form') {
+              const mE = d.map.get('/Matrix'), bE = d.map.get('/BBox');
+              const arr = async (e) => { if (!e) return null; const rr = await doc.resolve(e.v, ob.src); return rr.v.t === 'arr' ? rr.v.items.map((x) => (x.t === 'num' ? x.v : 0)) : null; };
+              const M = (await arr(mE)) || [1, 0, 0, 1, 0, 0], BB = await arr(bE);
+              const c2 = mmul(M, ctm);
+              let cl2 = clip;
+              if (BB && BB.length === 4) { const fb = bboxOf([tpt(c2, BB[0], BB[1]), tpt(c2, BB[2], BB[1]), tpt(c2, BB[0], BB[3]), tpt(c2, BB[2], BB[3])]); cl2 = cl2 ? intersect(cl2, fb) : fb; }
+              const rE = d.map.get('/Resources');
+              let rd = resDict, rs = resSrc;
+              if (rE) { const rr = await doc.resolve(rE.v, ob.src); if (rr.v.t === 'dict') { rd = rr.v; rs = rr.src; } }
+              try { await scanContent(K, doc, await doc.streamData(ob.v), rd, rs, c2, cl2, depth + 1, found, cnt); } catch (e) { /* 読めない Form は飛ばす */ }
+            }
+          }
+        }
+      }
+      ops = [];
+    }
+  }
+
+  /* 消すトンボの範囲（重なりあう矩形）を、断ち代の中・仕上がりの外だけの重ならない矩形に分ける（even-odd で切り抜くため） */
+  function eraseCells(rects, B, T) {
+    const xs = new Set([B.l, B.r, T.l, T.r]), ys = new Set([B.b, B.t, T.b, T.t]);
+    for (const r of rects) { xs.add(r.l); xs.add(r.r); ys.add(r.b); ys.add(r.t); }
+    const X = [...xs].filter((x) => x >= B.l && x <= B.r).sort((a, b) => a - b), Y = [...ys].filter((y) => y >= B.b && y <= B.t).sort((a, b) => a - b);
+    const out = [];
+    for (let j = 0; j + 1 < Y.length; j++) {
+      let run = null;
+      for (let i = 0; i + 1 < X.length; i++) {
+        const cx = (X[i] + X[i + 1]) / 2, cy = (Y[j] + Y[j + 1]) / 2;
+        const inT = cx > T.l && cx < T.r && cy > T.b && cy < T.t;
+        const on = !inT && rects.some((r) => cx > r.l && cx < r.r && cy > r.b && cy < r.t);
+        if (on) { if (run) run.r = X[i + 1]; else { run = { l: X[i], r: X[i + 1], b: Y[j], t: Y[j + 1] }; out.push(run); } } else run = null;
+      }
+    }
+    return out.filter((c) => c.r - c.l > 1e-6 && c.t - c.b > 1e-6);
+  }
+
   /**
    * 断ち代を補う。元のバイト列は残し、末尾に追記するだけ（ノド白ツールと同じ方式）。
    * @param {Uint8Array} buf
@@ -2664,6 +3169,8 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
    *        keep = 今ある断ち代の幅。これより外側（足りない分）だけを補う。省略時は仕上がり線から補う
    *        segs = 辺ごとの区間 [{a0,a1,keepPt}]（部分的な不足用）。あれば keep より優先
    *        setBoxes = true なら trim・bleed をページの /TrimBox・/BleedBox にも書く（トンボから求めたページ用）
+   *        pageBox = 用紙（/MediaBox・/CropBox）をこの範囲にする（用紙を広げる・1本トンボを切り落とす）。TrimBox・BleedBox も書く
+   *        erase = 白で覆う矩形（1本トンボ）。断ち代の中（仕上がりの外）だけ
    * @param {{srcPt?:number, useOcg?:boolean, layerName?:string}} [o]  useOcg 既定 true（ノド白と同じくレイヤーに入れる）
    * @returns {{data:Uint8Array, base:Uint8Array, warnings:string[], applied:number}}
    *          base = 追記の土台にしたファイル（補正済みを入れた場合は補正前に戻したもの）
@@ -2696,17 +3203,18 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     for (const job of jobs) {
       const how = {};
       for (const k of SIDES) how[k] = job.sides[k] === true ? 'mirror' : (job.sides[k] || '');
-      if (!SIDES.some((k) => how[k])) continue;
+      // 1本トンボを消すだけ・用紙を広げるだけのページもある（どの辺も補わなくても処理する）
+      const hasErase = !!(job.erase && job.erase.length);
+      if (!SIDES.some((k) => how[k]) && !hasErase && !job.pageBox) continue;
       const pno = job.pageIndex + 1;
       const page = pages[job.pageIndex];
       if (!page) { warnings.push(`p.${pno}: ページが存在しません`); continue; }
       if (page.num === null) { warnings.push(`p.${pno}: 直接埋め込みページのため処理できません`); continue; }
 
       // 元の内容ストリームを集める（Form XObject の中身にする）
-      const cEnt = page.dict.map.get('/Contents');
-      const refs = !cEnt ? [] : cEnt.v.t === 'ref' ? [cEnt.v] : cEnt.v.t === 'arr' ? cEnt.v.items.filter((x) => x.t === 'ref') : [];
-      let parts;
+      let parts, refs;
       try {
+        refs = await contentRefs(doc, page);
         parts = [];
         for (const r of refs) {
           const so = await doc.get(r.num);
@@ -2715,6 +3223,18 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
         }
       } catch (e) { warnings.push(`p.${pno}: 内容を読めないため処理できません（${e.message}）`); continue; }
       if (!parts.length) { warnings.push(`p.${pno}: 内容が空のためスキップ`); continue; }
+      // 1本トンボを消す：断ち代の中（仕上がりの外）だけ、トンボの線を白（CMYK 0%）で覆う
+      let eraseOps = '';
+      if (hasErase) {
+        const cells = eraseCells(job.erase, job.bleed, job.trim);
+        const r4 = (b) => `${f4(b.l)} ${f4(b.b)} ${f4(b.r - b.l)} ${f4(b.t - b.b)} re`;
+        if (cells.length) {
+          eraseOps = 'q 0 0 0 0 k ' + cells.map(r4).join(' ') + ' f Q\n';
+          // 反転コピーの元（ページの複製）からはトンボの所を切り抜く（白で塗ると、角を仕上がりの内側へ少し重ねて
+          // 点対称に描く所に白が写る。消さずにおくと隅のL字の角が仕上がりの内側に写る。2026-11-12）
+          parts.unshift(K.bytes(`q ${r4(job.bleed)} ${cells.map(r4).join(' ')} W* n\n`)); parts.push(K.bytes('Q\n'));
+        }
+      }
       const content = K.concat(parts);
 
       const g = await K.pageGeom(doc, page);
@@ -2737,8 +3257,9 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       const guardNum = w.alloc();
       w.stream(guardNum, '', K.bytes('q\n' + MARK_GUARD + '\n'));
       const drawNum = w.alloc();
-      w.stream(drawNum, '', K.bytes('Q\n' + MARK_BEGIN + '\n' + (useOcg ? '/OC ' + RES_OC + ' BDC\n' : '') +
-        edgeOps(how, job.trim, job.bleed, srcPt, job.keep, job.segs, exact) + (useOcg ? 'EMC\n' : '') + MARK_END + '\n'));
+      // ページの上でもトンボを白で覆う（補う絵柄はこの上に描く）
+      w.stream(drawNum, '', K.bytes('Q\n' + MARK_BEGIN + '\n' + (useOcg ? '/OC ' + RES_OC + ' BDC\n' : '') + eraseOps +
+        edgeOps(how, job.trim, job.bleed, srcPt, job.keep, job.segs, exact, hasErase) + (useOcg ? 'EMC\n' : '') + MARK_END + '\n'));
 
       // (3) ページ専用のリソース辞書（/XObject に1つ足すだけ、他は元のバイト列を複製）
       // 既に同じ名前があれば差し替え（重複キーを作らない）
@@ -2767,8 +3288,10 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       // 補正済みのPDF（トンボから TrimBox を書いたもの）を入れ直したときは、戻した元ファイルの TrimBox が job と違うので書き直す
       const curT = toBox(await K.boxOf(doc, page, '/TrimBox'));
       const differs = !curT || ['l', 'b', 'r', 't'].some((k) => Math.abs(curT[k] - job.trim[k]) > 0.01);
-      if (job.setBoxes || (back && differs)) {
-        const bx = (b) => '[' + [b.l, b.b, b.r, b.t].map(f4).join(' ') + ']';
+      const bx = (b) => '[' + [b.l, b.b, b.r, b.t].map(f4).join(' ') + ']';
+      // 用紙を変える（断ち代の量が用紙より大きい・仕上がりでカット済み・1本トンボを消して断ち代の外端に切りそろえる）
+      if (job.pageBox) { pageRepl['/MediaBox'] = bx(job.pageBox); pageRepl['/CropBox'] = bx(job.pageBox); }
+      if (job.setBoxes || job.pageBox || (back && differs)) {
         pageRepl['/TrimBox'] = bx(job.trim);
         pageRepl['/BleedBox'] = bx(job.bleed);
         // ArtBox（Illustrator は用紙全体）が BleedBox からはみ出すと PDF/X の「TrimBox・ArtBox は BleedBox の内側」に反するので、TrimBox に合わせる
@@ -2802,11 +3325,15 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     const pages = await doc.pages();
     const w = new K.Writer(doc);
     let n = 0;
-    for (const i of pageIndexes) {
+    for (const it of pageIndexes) {
+      // 数ならその番号のページの CropBox を MediaBox に。{index, box} なら MediaBox・CropBox とも box に（用紙を広げて断ち代を測る）
+      const i = typeof it === 'number' ? it : it.index;
       const page = pages[i];
       if (!page || page.num === null) continue;
       const g = await K.pageGeom(doc, page);
-      w.obj(page.num, K.rebuildDict(page.dict, page.src, { '/CropBox': '[' + g.media.map(f4).join(' ') + ']' }));
+      const repl = typeof it === 'number' ? { '/CropBox': '[' + g.media.map(f4).join(' ') + ']' }
+        : { '/MediaBox': '[' + [it.box.l, it.box.b, it.box.r, it.box.t].map(f4).join(' ') + ']', '/CropBox': '[' + [it.box.l, it.box.b, it.box.r, it.box.t].map(f4).join(' ') + ']' };
+      w.obj(page.num, K.rebuildDict(page.dict, page.src, repl));
       n++;
     }
     return n ? w.finish() : buf;
@@ -2845,7 +3372,8 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     return gaps;
   }
 
-  return { mm2pt, pt2mm, SIDES, toBleedGaps, readPages, effectiveBleed, needsMarks, detectMarks, markWindows, refineMarks, sideRoles, analyzeEdges, refineEdges, stripRect, fillEdges, revert, expandCropForView, BASEKEY, DEFAULT_LAYER };
+  return { mm2pt, pt2mm, SIDES, toBleedGaps, readPages, effectiveBleed, needsMarks, detectMarks, markWindows, refineMarks,
+    detectSingleMarks, singleMarkWindows, refineSingleMarks, placedImagesAll, paperTrim, targetBleed, whiteOut, unionBox: (a, b) => ({ l: Math.min(a.l, b.l), b: Math.min(a.b, b.b), r: Math.max(a.r, b.r), t: Math.max(a.t, b.t) }), sideRoles, analyzeEdges, refineEdges, stripRect, fillEdges, revert, expandCropForView, BASEKEY, DEFAULT_LAYER };
 });
 
 /* <<<EDGE_CORE */
