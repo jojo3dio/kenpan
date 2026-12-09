@@ -492,10 +492,11 @@ const ICONS={
   bleed:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4.5" width="15" height="15" rx="1.6"/><path d="M6 3.4v17.2" stroke-width="2.6" stroke-linecap="round"/><path d="M3 3.4v17.2" stroke-dasharray="2 2.4" stroke-linecap="round" opacity=".7"/><path d="M10.4 12h6.4M13 9.6 10.4 12 13 14.4" stroke-linecap="round" stroke-linejoin="round" opacity=".6"/></svg>',
   trim:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="6" width="12" height="12" rx="1.2"/><path d="M3 3h18v18H3z" stroke-dasharray="2.2 2.2" stroke-width="1.5" stroke-linecap="round"/><path d="M9.2 12.1l1.9 1.9 3.7-4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   plate:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="12" r="6.2"/><circle cx="15" cy="12" r="6.2" fill="currentColor" fill-opacity=".25"/></svg>',
+  footnote:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 4h18M3 8h18M3 12h10"/><path d="M15.6 9.6v3" stroke-width="1.7"/><path d="M3 16h6" stroke-width="1.3"/><path d="M3 19.5h15" stroke-width="1.6"/></svg>',
   trimline:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6.5" y="6.5" width="11" height="11"/><path d="M6.5 1.8v2.6M1.8 6.5h2.6M17.5 1.8v2.6M22.2 6.5h-2.6M6.5 22.2v-2.6M1.8 17.5h2.6M17.5 22.2v-2.6M22.2 17.5h-2.6" stroke-width="1.6" stroke-linecap="round"/></svg>'
 };
 const ICON_KEYS=Object.keys(ICONS);
-const ICON_COLORS={ barcode:'#2563eb',position:'#0d9488',diff:'#7c3aed',toc:'#d94f95',check:'#16a34a',doc:'#e11d48',ruler:'#0891b2',ribbon:'#dc2626',spread:'#6d5cd6',gutter:'#00b4d8',unlock:'#0f7a56',bleed:'#c026d3',trim:'#5457c9',plate:'#f26a1e',trimline:'#16a34a' };
+const ICON_COLORS={ barcode:'#2563eb',position:'#0d9488',diff:'#7c3aed',toc:'#d94f95',check:'#16a34a',doc:'#e11d48',ruler:'#0891b2',ribbon:'#dc2626',spread:'#6d5cd6',gutter:'#00b4d8',unlock:'#0f7a56',bleed:'#c026d3',trim:'#5457c9',plate:'#f26a1e',trimline:'#16a34a',footnote:'#65a30d' };
 const colorOf=k=>ICON_COLORS[k]||'#64748b';
 
 /* ツール名の改行位置を明示指定（既定ツールのみ。未指定はブラウザ標準+text-wrap:balanceに委ねる） */
@@ -505,6 +506,7 @@ const NAME_BREAKS={
   '下版差分チェッカー':'下版差分<wbr>チェッカー',
   '目次整合検版':'目次整合<wbr>検版',
   'トンボ計測':'トンボ<wbr>計測',
+  '脚注照合':'脚注<wbr>照合',
   'PDF しおり追加':'PDF<wbr>しおり追加',
   '単ページ見開き化':'単ページ<wbr>見開き化',
   '権限ロック解除':'権限ロック<wbr>解除',
@@ -525,6 +527,8 @@ const DEFAULTS=[
    desc:'目次・見出し・柱・ノンブルの相互整合をチェックします。横組み・縦組みの両方に対応します。'},
   {name:'トンボ計測', url:'check/tombo-check.html', manual:'manual/manual-tombo.html', cat:'計測', icon:'ruler', group:'inspect',
    desc:'表紙・カバー展開図のトンボ（トリムマーク）を自動検出し、天地・左右・折り位置などの各種寸法を計測します。ハンドルドラッグで微調整、CSV出力にも対応します。'},
+  {name:'脚注照合', url:'check/footnote-check.html', manual:'', cat:'注の位置', icon:'footnote', group:'inspect',
+   desc:'本文中の上付きの注番号が、そのページか次のページの脚注（罫線から下の小さい文字）に入っているかを照合します。注本文の見当たらない番号、離れすぎた注、番号の飛び・重複、本文側に番号のない注を知らせます。見開きPDFは左右のページに分けて調べます。'},
   {name:'PDF しおり追加', url:'edit/pdf-bookmark-add.html', manual:'manual/manual-bookmark.html', cat:'しおり付加', icon:'ribbon', group:'edit',
    desc:'テキストの目次リストからPDFにブックマーク（アウトライン）を階層構造で書き込みます。ページラベルのズレも自動補正します。'},
   {name:'単ページ見開き化', url:'edit/single-to-spread.html', manual:'manual/manual-spread.html', cat:'版面調整', icon:'spread', group:'edit',

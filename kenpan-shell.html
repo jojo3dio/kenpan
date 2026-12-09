@@ -171,7 +171,7 @@ const MOVED={"isbn-barcode-check.html":"check/isbn-barcode-check.html","nombre-c
 const ICON_COLORS={ barcode:'#2563eb',position:'#0d9488',diff:'#7c3aed',toc:'#d94f95',
   check:'#16a34a',doc:'#e11d48',ruler:'#0891b2',ribbon:'#dc2626',spread:'#6d5cd6',
   gutter:'#00b4d8',unlock:'#0f7a56',bleed:'#c026d3',trim:'#5457c9',
-  plate:'#f26a1e',trimline:'#16a34a' };
+  plate:'#f26a1e',trimline:'#16a34a',footnote:'#65a30d' };
 
 const $=s=>document.querySelector(s);
 const tabsEl=$('#tabs'), hostEl=$('#host'), emptyEl=$('#empty'),
@@ -213,6 +213,7 @@ const FALLBACK=[
   {name:'下版差分チェッカー', url:'check/pdf-diff-check.html',     icon:'diff',     group:'inspect'},
   {name:'目次整合検版',     url:'check/toc_kenpan.html',         icon:'toc',      group:'inspect'},
   {name:'トンボ計測',       url:'check/tombo-check.html',        icon:'ruler',    group:'inspect'},
+  {name:'脚注照合',         url:'check/footnote-check.html',     icon:'footnote', group:'inspect'},
   {name:'PDF しおり追加',   url:'edit/pdf-bookmark-add.html',   icon:'ribbon',   group:'edit'},
   {name:'単ページ見開き化',  url:'edit/single-to-spread.html',   icon:'spread',   group:'edit'},
   {name:'ノド側の白',       url:'edit/nodo-shiro.html',         icon:'gutter',   group:'edit'},

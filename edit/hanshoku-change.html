@@ -84,6 +84,7 @@
   .secttl{font-size:10px;color:var(--acc-text);font-weight:700;letter-spacing:.06em}
   .secbody{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
   .secbody label{display:flex;align-items:center;gap:6px;cursor:pointer}
+  .legfree{font:inherit;font-size:12px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--ink);width:260px}
   .secnote{font-size:10.5px;color:var(--ink-faint);line-height:1.5}
   .libchip{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:2px 4px 2px 8px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
   .libchip button{border:0;background:none;color:var(--ink-faint);cursor:pointer;font-size:13px;line-height:1;padding:0 3px}
@@ -466,7 +467,7 @@
 <header>
   <div class="brand">
     <svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="12" r="6.5" fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width="1.6"/></svg>
-    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.40　·　local · no-upload</span></span>
+    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.41　·　local · no-upload</span></span>
   </div>
   <div class="sp"></div>
   <div class="headrow">
@@ -542,6 +543,12 @@
       <div class="secbody"><button class="btn" id="dgChart" type="button">① 較正チャートを書き出す</button><button class="btn" id="dgLoad" type="button">③ 変換したチャートを読み込む</button><span id="dgList"></span></div>
       <div class="secbody">混色の換算に使う設定：<select class="sel" id="dgPick"></select></div>
       <div class="secnote">置き換え方法はツールが自動で選びます。<b>CMYKの混色</b>は、社内の Acrobat「色を置換」と同じドットゲイン換算（標準は Dot Gain 15%）で網%を決めます。<b>特色・レジスト・1つの版だけの色・画像</b>は、網%そのまま置き換えます。<br>別の設定（20% など）を使うときは、① チャートを書き出す → ② Acrobat の「色を置換」で変換 → ③ 読み込む、で追加できます。画像は対象外です（Acrobat で変換してください）。</div>
+    </div>
+    <div class="toolsec">
+      <div class="secttl">色玉</div>
+      <div class="secbody"><label><input type="checkbox" class="legck" id="legAll">色玉と色名をトンボの外に入れる</label></div>
+      <div class="secbody">色名を自由に入れる：<input class="legfree" id="legFree" autocomplete="off" placeholder="特色名か番号（例：156 → DIC 156s）"></div>
+      <div class="secnote">色名を入れると、自動で出る色名の代わりにこの名前で色玉を入れます。データの色は置き換えません（例：データは K1色のまま、刷るインキの特色名だけ入れる）。色玉は本文の版（いまは <span id="legPlate">K版</span>）で刷られるように入れるので、版は増えません。カラーブックを読み込んでいれば番号だけで候補が出ます。2色以上は「,」で区切って入れます。色名は英数字だけ使えます（日本語は「?」、DIC は番号の後ろの s・* を省いて入ります）。</div>
     </div>
     <div class="toolsec">
       <div class="secttl">カラーブック（特色名の候補）</div>
@@ -1626,7 +1633,7 @@ function makeHanshokuCore(PDFLib) {
       let skipped = 0;
       an.pages.forEach((pg, pi) => {
         const m = pg.media; if (!m) return;
-        const busy = an.events.filter(e => e.page === pi && e.bbox).map(e => e.bbox);
+        const busy = an.events.filter(e => e.page === pi && e.bbox).flatMap(e => e.subs && e.subs.length ? e.subs : [e.bbox]); // トンボのように1つのパスに線が何本もあるものは線1本ずつ
         // 上端（なければ下端）の帯で、何も描かれていない場所を左から探す
         const M = 6, free = (x, y) => !busy.some(b => b.x0 < x + totalW + 3 && b.x1 > x - 3 && b.y0 < y + H + 3 && b.y1 > y - 3);
         let pos = null;
@@ -2129,8 +2136,8 @@ const core = makeHanshokuCore(PDFLib);
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const APP_VERSION = 'v1.40';
-const S = { tabs: [], active: -1, ui: new Map(), opts: { excludeMarks: true, exact: false, dgId: 'std15', legend: false, outOn: false }, paper: { on: false, mode: 'rgb', rgb: [239, 233, 220], cmyk: [0, 2, 8, 0], spot: '', spotAlt: [0, 0, 0, 0] }, libs: [], dg: [], mode: 'after', wipe: 0.5, showBox: true, peek: true, listView: 'src', selRes: null, selKey: null, nextId: 1, bulkMode: false, warnOnly: false, bulk: new Set(), bulkUI: { mode: 'K', spotName: '', spotAlt: [0, 0, 0, 100], cmyk: [0, 0, 0, 100] }, spot: false };
+const APP_VERSION = 'v1.41';
+const S = { tabs: [], active: -1, ui: new Map(), opts: { excludeMarks: true, exact: false, dgId: 'std15', legend: false, legendFree: '', outOn: false }, paper: { on: false, mode: 'rgb', rgb: [239, 233, 220], cmyk: [0, 2, 8, 0], spot: '', spotAlt: [0, 0, 0, 0] }, libs: [], dg: [], mode: 'after', wipe: 0.5, showBox: true, peek: true, listView: 'src', selRes: null, selKey: null, nextId: 1, bulkMode: false, warnOnly: false, bulk: new Set(), bulkUI: { mode: 'K', spotName: '', spotAlt: [0, 0, 0, 100], cmyk: [0, 0, 0, 100] }, spot: false };
 const T = () => S.tabs[S.active] || null;
 window.KENPAN_HAS_WORK = () => S.tabs.length > 0;
 
@@ -2207,8 +2214,12 @@ $('dgIn').onchange = async () => {
   alert(`「K版1色（${name}）」を登録しました。色の置き換え先から選べます。`);
 };
 /* ---- 色玉：変換後に使われる色（特色・版）の一覧 ---- */
+const legendFreeNames = () => String(S.opts.legendFree || '').split(/[,、，]/).map(x => x.trim()).filter(Boolean);
 function legendItems(t) {
   const out = new Map(), ascii = s => String(s).replace(/[^\x20-\x7e]/g, '?').replace(/^(DIC\s*\d+)\s*s?\*?$/i, '$1').trim();
+  // 自由入力の色名があれば、それだけを本文の版で入れる（データの色は変えない・版を増やさない）
+  const free = legendFreeNames();
+  if (free.length) { const tg = mainTarget().tg; return free.map(n => ({ tg, label: ascii(n) })); }
   const addCmyk = v => { const sp = core.singlePlate(v); const label = sp >= 0 ? 'CMYK'[sp] : core.cmykLabel(v.map(x => x * 100)); out.set('c:' + v.join(','), { tg: { type: 'cmyk', v }, label }); };
   for (const ink of t.scan.inks) {
     if (ink.type === 'fixed' || ink.type === 'indexed') continue;
@@ -2702,6 +2713,7 @@ async function focusOut(c) {
   await draw(true); clampPan(); applyView(); renderInks(); drawOverlay();
 }
 function renderInks() {
+  { const c = $('legAll'); if (c) c.checked = !!S.opts.legend; const lp = $('legPlate'); if (lp) lp.textContent = mainTarget().label.replace('1色', ''); }
   renderCounts();
   if (S.listView === 'res' && T()) { renderResults(); return; }
   const t = T(); if (!t) return;
@@ -3372,9 +3384,15 @@ window.addEventListener('keydown', e => {
   if (e.key === 'p' || e.key === 'P') navTo(navIndex() - 1);
 });
 document.querySelectorAll('input[name="dens"]').forEach(r => r.onchange = () => { S.opts.dens = r.value; rulesChanged(true); });
-function setLegend(on) { S.opts.legend = on; rulesChanged(true); renderInks(); renderBulk(); showToast(on ? '色玉を入れます（プレビューの変換後で位置を確認できます）' : '色玉を入れません'); }
+function setLegend(on) { S.opts.legend = on; document.querySelectorAll('.legck').forEach(c => c.checked = on); rulesChanged(true); renderInks(); renderBulk(); showToast(on ? '色玉を入れます（プレビューの変換後で位置を確認できます）' : '色玉を入れません'); }
 const legendBox = () => `<label class="legtog" title="変換後に使われる特色・版の色玉と色名を、トンボの外（ページ上端の空いている所）に入れて保存します"><input type="checkbox" class="legck"${S.opts.legend ? ' checked' : ''}>色玉と色名をトンボの外に入れる</label>`;
 function bindLegend(root) { root.querySelectorAll('.legck').forEach(c => c.onchange = e => setLegend(e.target.checked)); }
+bindLegend($('settings'));
+attachAC($('legFree'), v => {
+  if (v === S.opts.legendFree) return;
+  S.opts.legendFree = v;
+  if (v && !S.opts.legend) setLegend(true); else if (S.opts.legend) rulesChanged(true);
+});
 $('dgPick').onchange = e => { S.opts.dgId = e.target.value; renderInks(); rulesChanged(true); };
 $('optMarks').onchange = e => { S.opts.excludeMarks = e.target.checked; rulesChanged(true); };
 $('optShowMarks').onchange = e => { S.opts.showMarks = e.target.checked; if (selRegion && hiddenMark(selRegion)) selRegion = null; if (T()) { renderList(); renderInks(); renderSel(); drawOverlay(); } };
