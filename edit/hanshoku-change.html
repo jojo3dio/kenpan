@@ -84,7 +84,11 @@
   .secttl{font-size:10px;color:var(--acc-text);font-weight:700;letter-spacing:.06em}
   .secbody{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px}
   .secbody label{display:flex;align-items:center;gap:6px;cursor:pointer}
-  .legfree{font:inherit;font-size:12px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--ink);width:260px}
+  .ink .legrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;padding:6px 8px;border:1px dashed var(--line);border-radius:7px;font-size:11.5px;color:var(--ink-dim)}
+  .ink .legrow .legname{flex:1;min-width:150px;font:inherit;font-size:12px;padding:4px 7px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink)}
+  .ink .legrow .legtog{flex-basis:100%}
+  .ink .legadd{margin-top:5px;border:0;background:transparent;color:var(--ink-dim);font-size:11px;padding:2px 0;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+  .ink .legadd:hover{color:var(--acc)}
   .secnote{font-size:10.5px;color:var(--ink-faint);line-height:1.5}
   .libchip{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:2px 4px 2px 8px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
   .libchip button{border:0;background:none;color:var(--ink-faint);cursor:pointer;font-size:13px;line-height:1;padding:0 3px}
@@ -467,7 +471,7 @@
 <header>
   <div class="brand">
     <svg class="mk" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15" cy="12" r="6.5" fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width="1.6"/></svg>
-    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.41　·　local · no-upload</span></span>
+    <span class="brandtxt"><h1>版色チェンジ</h1><span class="ver">v1.42　·　local · no-upload</span></span>
   </div>
   <div class="sp"></div>
   <div class="headrow">
@@ -543,12 +547,6 @@
       <div class="secbody"><button class="btn" id="dgChart" type="button">① 較正チャートを書き出す</button><button class="btn" id="dgLoad" type="button">③ 変換したチャートを読み込む</button><span id="dgList"></span></div>
       <div class="secbody">混色の換算に使う設定：<select class="sel" id="dgPick"></select></div>
       <div class="secnote">置き換え方法はツールが自動で選びます。<b>CMYKの混色</b>は、社内の Acrobat「色を置換」と同じドットゲイン換算（標準は Dot Gain 15%）で網%を決めます。<b>特色・レジスト・1つの版だけの色・画像</b>は、網%そのまま置き換えます。<br>別の設定（20% など）を使うときは、① チャートを書き出す → ② Acrobat の「色を置換」で変換 → ③ 読み込む、で追加できます。画像は対象外です（Acrobat で変換してください）。</div>
-    </div>
-    <div class="toolsec">
-      <div class="secttl">色玉</div>
-      <div class="secbody"><label><input type="checkbox" class="legck" id="legAll">色玉と色名をトンボの外に入れる</label></div>
-      <div class="secbody">色名を自由に入れる：<input class="legfree" id="legFree" autocomplete="off" placeholder="特色名か番号（例：156 → DIC 156s）"></div>
-      <div class="secnote">色名を入れると、自動で出る色名の代わりにこの名前で色玉を入れます。データの色は置き換えません（例：データは K1色のまま、刷るインキの特色名だけ入れる）。色玉は本文の版（いまは <span id="legPlate">K版</span>）で刷られるように入れるので、版は増えません。カラーブックを読み込んでいれば番号だけで候補が出ます。2色以上は「,」で区切って入れます。色名は英数字だけ使えます（日本語は「?」、DIC は番号の後ろの s・* を省いて入ります）。</div>
     </div>
     <div class="toolsec">
       <div class="secttl">カラーブック（特色名の候補）</div>
@@ -1628,7 +1626,10 @@ function makeHanshokuCore(PDFLib) {
     if (opts.legend && opts.legend.length) {
       const items = opts.legend, SW = 7, FS = 6, GAP = 3, SEP = 10;
       const tw = str => [...str].reduce((a, ch) => a + (ch === ' ' ? 3 : (ch >= 'a' && ch <= 'z' ? 3.9 : 5)), 0) * FS / 6;
-      const totalW = items.reduce((a, it) => a + SW + GAP + tw(it.label) + SEP, 0) - SEP, H = Math.max(SW, FS);
+      const iw = it => it.img ? it.img.wpt : tw(it.label);
+      const totalW = items.reduce((a, it) => a + SW + GAP + iw(it) + SEP, 0) - SEP, H = Math.max(SW, FS, ...items.map(it => it.img ? it.img.hpt - it.img.descPt : 0));
+      // 日本語などの色名は、画面側で作った2値画像（ImageMask：色玉と同じ版の色で刷られる）
+      const imgRefs = items.map(it => it.img ? ctx.register(ctx.flateStream(it.img.bits, { Type: 'XObject', Subtype: 'Image', Width: it.img.w, Height: it.img.h, ImageMask: true, BitsPerComponent: 1 })) : null);
       const qRef = ctx.register(ctx.flateStream('q\n')), QRef = ctx.register(ctx.flateStream('\nQ\n'));
       let skipped = 0;
       an.pages.forEach((pg, pi) => {
@@ -1644,14 +1645,22 @@ function makeHanshokuCore(PDFLib) {
         if (!(res instanceof PDFDict)) { res = ctx.obj({}); node.set(N('Resources'), res); owner = pg.ref; }
         const ri = { res, owner };
         let x = pos[0], y = pos[1], ops = 'q 1 J 1 j 0.6 w\n';
-        for (const it of items) {
+        const xoName = ref => {
+          let xv = res.get(N('XObject')), xd, ow = owner;
+          if (xv instanceof PDFRef) { xd = ctx.lookup(xv); ow = xv; } else if (xv instanceof PDFDict) xd = xv; else { xd = ctx.obj({}); res.set(N('XObject'), xd); }
+          for (const [k, v] of xd.entries()) if (v === ref) return k.asString().slice(1);
+          let i = 0, nm; do { nm = 'KPL' + i++; } while (xd.get(N(nm)));
+          xd.set(N(nm), ref); if (ow) mark(ow); mark(ref); return nm;
+        };
+        for (const [ii, it] of items.entries()) {
           const tg = it.tg;
           const fill = tg.type === 'spot' ? `/${resName(ri, spotRef(tg.name, tg.alt, tg.raw))} cs 1 scn` : `${tg.v.map(fmt).join(' ')} k`;
           const strk = tg.type === 'spot' ? fill.replace(' cs ', ' CS ').replace('scn', 'SCN') : `${tg.v.map(fmt).join(' ')} K`;
           ops += `${fill} ${fmt(x)} ${fmt(y)} ${SW} ${SW} re f\n`;
           x += SW + GAP;
-          ops += strk + '\n' + strokeText(it.label, x, y + 0.5, FS) + '\n';
-          x += tw(it.label) + SEP;
+          if (it.img) ops += `${fill} q ${fmt(it.img.wpt)} 0 0 ${fmt(it.img.hpt)} ${fmt(x)} ${fmt(y + 0.5 - it.img.descPt)} cm /${xoName(imgRefs[ii])} Do Q\n`;
+          else ops += strk + '\n' + strokeText(it.label, x, y + 0.5, FS) + '\n';
+          x += iw(it) + SEP;
         }
         ops += 'Q\n';
         const legRef = ctx.register(ctx.flateStream(ops));
@@ -2136,8 +2145,8 @@ const core = makeHanshokuCore(PDFLib);
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const APP_VERSION = 'v1.41';
-const S = { tabs: [], active: -1, ui: new Map(), opts: { excludeMarks: true, exact: false, dgId: 'std15', legend: false, legendFree: '', outOn: false }, paper: { on: false, mode: 'rgb', rgb: [239, 233, 220], cmyk: [0, 2, 8, 0], spot: '', spotAlt: [0, 0, 0, 0] }, libs: [], dg: [], mode: 'after', wipe: 0.5, showBox: true, peek: true, listView: 'src', selRes: null, selKey: null, nextId: 1, bulkMode: false, warnOnly: false, bulk: new Set(), bulkUI: { mode: 'K', spotName: '', spotAlt: [0, 0, 0, 100], cmyk: [0, 0, 0, 100] }, spot: false };
+const APP_VERSION = 'v1.42';
+const S = { tabs: [], active: -1, ui: new Map(), opts: { excludeMarks: true, exact: false, dgId: 'std15', legend: false, outOn: false }, paper: { on: false, mode: 'rgb', rgb: [239, 233, 220], cmyk: [0, 2, 8, 0], spot: '', spotAlt: [0, 0, 0, 0] }, libs: [], dg: [], mode: 'after', wipe: 0.5, showBox: true, peek: true, listView: 'src', selRes: null, selKey: null, nextId: 1, bulkMode: false, warnOnly: false, bulk: new Set(), bulkUI: { mode: 'K', spotName: '', spotAlt: [0, 0, 0, 100], cmyk: [0, 0, 0, 100] }, spot: false };
 const T = () => S.tabs[S.active] || null;
 window.KENPAN_HAS_WORK = () => S.tabs.length > 0;
 
@@ -2214,23 +2223,40 @@ $('dgIn').onchange = async () => {
   alert(`「K版1色（${name}）」を登録しました。色の置き換え先から選べます。`);
 };
 /* ---- 色玉：変換後に使われる色（特色・版）の一覧 ---- */
-const legendFreeNames = () => String(S.opts.legendFree || '').split(/[,、，]/).map(x => x.trim()).filter(Boolean);
+// 色玉の色名：英数字はこれまでどおり線の文字、日本語などはOSの文字を画像（モノクロ2値）にして入れる
+const legLabel = s => String(s).replace(/^(DIC\s*\d+)\s*s?\*?$/i, '$1').trim();
+const labelImgs = new Map();
+function rasterLabel(str, FS = 6) {
+  if (labelImgs.has(str)) return labelImgs.get(str);
+  const PX = 1200 / 72, fpx = Math.round(FS * 1.15 * PX);
+  const font = `${fpx}px "Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","YuGothic","Meiryo","Noto Sans CJK JP",sans-serif`;
+  const c = document.createElement('canvas'), g = c.getContext('2d');
+  g.font = font; const m = g.measureText(str);
+  const asc = Math.ceil(m.actualBoundingBoxAscent || fpx * 0.88), desc = Math.ceil(Math.max(0, m.actualBoundingBoxDescent || fpx * 0.12));
+  const w = Math.max(1, Math.ceil(Math.max(m.width, m.actualBoundingBoxRight || 0)) + 2), h = Math.max(1, asc + desc + 2);
+  c.width = w; c.height = h; const g2 = c.getContext('2d', { willReadFrequently: true });
+  g2.fillStyle = '#fff'; g2.fillRect(0, 0, w, h); g2.fillStyle = '#000'; g2.font = font; g2.textBaseline = 'alphabetic'; g2.fillText(str, 1, asc + 1);
+  const px = g2.getImageData(0, 0, w, h).data, rb = Math.ceil(w / 8), bits = new Uint8Array(rb * h).fill(255);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4] < 128) bits[y * rb + (x >> 3)] &= ~(128 >> (x & 7));
+  const r = { w, h, bits, wpt: w / PX, hpt: h / PX, descPt: (desc + 1) / PX };
+  labelImgs.set(str, r); return r;
+}
 function legendItems(t) {
-  const out = new Map(), ascii = s => String(s).replace(/[^\x20-\x7e]/g, '?').replace(/^(DIC\s*\d+)\s*s?\*?$/i, '$1').trim();
-  // 自由入力の色名があれば、それだけを本文の版で入れる（データの色は変えない・版を増やさない）
-  const free = legendFreeNames();
-  if (free.length) { const tg = mainTarget().tg; return free.map(n => ({ tg, label: ascii(n) })); }
-  const addCmyk = v => { const sp = core.singlePlate(v); const label = sp >= 0 ? 'CMYK'[sp] : core.cmykLabel(v.map(x => x * 100)); out.set('c:' + v.join(','), { tg: { type: 'cmyk', v }, label }); };
+  const out = new Map();
+  const mkLabel = s => { const l = legLabel(s); return /[^\x20-\x7e]/.test(l) ? { label: l, img: rasterLabel(l) } : { label: l }; };
+  const nameOf = key => { const u = S.ui.get(key); return u && (u.legName || '').trim(); };
+  const put = (k, tg, auto, key) => { const nm = nameOf(key); const prev = out.get(k); if (prev && prev.named && !nm) return; out.set(k, { tg, ...mkLabel(nm || auto), named: !!nm }); };
+  const addCmyk = (v, key) => { const sp = core.singlePlate(v); put('c:' + v.join(','), { type: 'cmyk', v }, sp >= 0 ? 'CMYK'[sp] : core.cmykLabel(v.map(x => x * 100)), key); };
   for (const ink of t.scan.inks) {
     if (ink.type === 'fixed' || ink.type === 'indexed') continue;
     const regs = t.regions.get(ink.key) || []; if (!regs.length) continue;
     const conv = regs.some(r => statusOf(r) === 'conv'), rest = regs.some(r => statusOf(r) !== 'conv');
-    if (conv && targetOf(ink.key).type !== 'none') { let tg = targetOf(ink.key); if (tg.type === 'kfn') tg = tg.out || { type: 'cmyk', v: [0, 0, 0, 1] }; if (tg.type === 'spot') out.set('s:' + tg.name, { tg: { type: 'spot', name: tg.name, alt: tg.alt }, label: ascii(tg.name) }); else addCmyk(tg.v); }
+    if (conv && targetOf(ink.key).type !== 'none') { let tg = targetOf(ink.key); if (tg.type === 'kfn') tg = tg.out || { type: 'cmyk', v: [0, 0, 0, 1] }; if (tg.type === 'spot') put('s:' + tg.name, { type: 'spot', name: tg.name, alt: tg.alt }, tg.name, ink.key); else addCmyk(tg.v, ink.key); }
     if (!conv || rest) {
       if (ink.type === 'regi') continue;
-      if (ink.type === 'procsep' && PROC1[ink.name]) { const v = [0, 0, 0, 0]; v['CMYK'.indexOf(PROC1[ink.name])] = 1; addCmyk(v); continue; }
-      if (ink.type === 'spot') { const a = ink.alt && ink.alt.cmyk ? { cmyk: ink.alt.cmyk } : ink.alt && ink.alt.lab ? { lab: ink.alt.lab } : null; out.set('s:' + ink.label, { tg: { type: 'spot', name: ink.name, raw: true, alt: a }, label: ascii(ink.label) }); continue; }
-      if (ink.type === 'process') { const nz = ink.c.filter(x => x > 0.0005).length; if (nz === 1) addCmyk(ink.c.map(x => x > 0.0005 ? 1 : 0)); }
+      if (ink.type === 'procsep' && PROC1[ink.name]) { const v = [0, 0, 0, 0]; v['CMYK'.indexOf(PROC1[ink.name])] = 1; addCmyk(v, ink.key); continue; }
+      if (ink.type === 'spot') { const a = ink.alt && ink.alt.cmyk ? { cmyk: ink.alt.cmyk } : ink.alt && ink.alt.lab ? { lab: ink.alt.lab } : null; put('s:' + ink.label, { type: 'spot', name: ink.name, raw: true, alt: a }, ink.label, ink.key); continue; }
+      if (ink.type === 'process') { const nz = ink.c.filter(x => x > 0.0005).length; if (nz === 1) addCmyk(ink.c.map(x => x > 0.0005 ? 1 : 0), ink.key); else if (nameOf(ink.key)) addCmyk(ink.c.slice(), ink.key); }
     }
   }
   return [...out.values()].sort((a, b) => (a.tg.type === 'spot' ? 0 : 1) - (b.tg.type === 'spot' ? 0 : 1));
@@ -2713,7 +2739,6 @@ async function focusOut(c) {
   await draw(true); clampPan(); applyView(); renderInks(); drawOverlay();
 }
 function renderInks() {
-  { const c = $('legAll'); if (c) c.checked = !!S.opts.legend; const lp = $('legPlate'); if (lp) lp.textContent = mainTarget().label.replace('1色', ''); }
   renderCounts();
   if (S.listView === 'res' && T()) { renderResults(); return; }
   const t = T(); if (!t) return;
@@ -2751,6 +2776,7 @@ function renderInks() {
       <div class="row2"><span class="meta">${Object.keys(ink.counts).join('・')}／${ink.pages.size}ページ${ink.tints.size > 1 ? `／網 ${[...ink.tints].sort((a, b) => b - a).slice(0, 4).map(v => v + '%').join('・')}${ink.tints.size > 4 ? '…' : ''}` : ''}</span>${go}</div>
       ${ink.type === 'indexed' ? '<div class="idxnote">CMYKに変換された特色の画像（擬似特色）です。いちばん濃い色をベタとして置き換えます。</div>' : ''}
       ${u.mode === 'spot' ? spotInputs(u, cand) : ''}
+      ${ink.type === 'regi' || ink.type === 'indexed' || u.mode === 'none' ? '' : (u.legName || u.legOpen) ? `<div class="legrow"><span>色玉の色名</span><input class="legname" autocomplete="off" placeholder="例：DIC 156s・金・特色1" value="${esc(u.legName || '')}" title="色玉に入れる色名です。データの色は変えません。色玉はこの色が刷られる版で入ります">${legendBox()}</div>` : `<button type="button" class="legadd" title="データの色はそのままで、色玉に入れる色名（刷るインキ名など）だけを指定します">＋ 色玉に色名を入れる</button>`}
       ${u.mode === 'cmyk' ? `<div class="opt"><div class="cmykin">${cmykInputs('cmyk', u.cmyk)}</div><span>網%に比例して置き換えます（50%の所は指定値の半分）</span></div>` : ''}
     </div>`;
   });
@@ -2772,6 +2798,14 @@ function renderInks() {
     if (ck) ck.onchange = e => { if (e.target.checked) S.bulk.add(ink.key); else S.bulk.delete(ink.key); renderBulk(); };
     if (S.bulkMode) el.onclick = e => { if (e.target.closest('select,input,button,.nm,label')) return; ck.checked = !ck.checked; ck.onchange({ target: ck }); };
     el.querySelector('select').onchange = e => { pushHist(); const nm = []; setInkMode(ink.key, { mode: e.target.value }, nm); showToast(changeMsg([ink.key], nm)); flashRows([ink.key]); renderInks(); rulesChanged(true); };
+    const la = el.querySelector('.legadd');
+    if (la) la.onclick = () => { u.legOpen = true; renderInks(); const ni = $('inkWrap').querySelector(`.ink[data-i="${el.dataset.i}"] .legname`); if (ni) ni.focus(); };
+    const ln = el.querySelector('.legname');
+    if (ln) attachAC(ln, v => {
+      if (v === (u.legName || '')) return;
+      pushHist(); u.legName = v; if (!v) u.legOpen = false;
+      if (v && !S.opts.legend) setLegend(true); else { if (S.opts.legend) rulesChanged(true); renderInks(); }
+    });
     el.querySelectorAll('.opt input').forEach(inp => {
       inp.onfocus = () => pushHist();
       inp.oninput = () => { if (inp.dataset.f === 'spotName') u.spotName = inp.value; else u[inp.dataset.f][+inp.dataset.k] = inp.value; rulesChanged(); };
@@ -3387,12 +3421,7 @@ document.querySelectorAll('input[name="dens"]').forEach(r => r.onchange = () => 
 function setLegend(on) { S.opts.legend = on; document.querySelectorAll('.legck').forEach(c => c.checked = on); rulesChanged(true); renderInks(); renderBulk(); showToast(on ? '色玉を入れます（プレビューの変換後で位置を確認できます）' : '色玉を入れません'); }
 const legendBox = () => `<label class="legtog" title="変換後に使われる特色・版の色玉と色名を、トンボの外（ページ上端の空いている所）に入れて保存します"><input type="checkbox" class="legck"${S.opts.legend ? ' checked' : ''}>色玉と色名をトンボの外に入れる</label>`;
 function bindLegend(root) { root.querySelectorAll('.legck').forEach(c => c.onchange = e => setLegend(e.target.checked)); }
-bindLegend($('settings'));
-attachAC($('legFree'), v => {
-  if (v === S.opts.legendFree) return;
-  S.opts.legendFree = v;
-  if (v && !S.opts.legend) setLegend(true); else if (S.opts.legend) rulesChanged(true);
-});
+
 $('dgPick').onchange = e => { S.opts.dgId = e.target.value; renderInks(); rulesChanged(true); };
 $('optMarks').onchange = e => { S.opts.excludeMarks = e.target.checked; rulesChanged(true); };
 $('optShowMarks').onchange = e => { S.opts.showMarks = e.target.checked; if (selRegion && hiddenMark(selRegion)) selRegion = null; if (T()) { renderList(); renderInks(); renderSel(); drawOverlay(); } };
