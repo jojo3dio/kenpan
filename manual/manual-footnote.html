@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>脚注照合 — 操作マニュアル</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --accent:#65a30d;
+  --bg:#ffffff; --strip:#fafaf9; --panel:#ffffff; --panel2:#f6f5f2; --line:#e7e4dd;
+  --ink:#26211a; --ink-dim:#5f584d; --ink-faint:#a39a8c;
+  --glow:var(--accent);
+  --mono:'JetBrains Mono',ui-monospace,monospace; --ui:'Zen Kaku Gothic New',system-ui,sans-serif;
+  --shadow:0 1px 2px rgba(40,32,20,.06),0 10px 30px rgba(40,32,20,.05);
+}
+[data-theme="dark"]{
+  --bg:#14110e; --strip:#1a160f; --panel:#1d1915; --panel2:#27211a; --line:#3a3227;
+  --ink:#ece5d8; --ink-dim:#b3a690; --ink-faint:#7a6f5e;
+  --glow:color-mix(in srgb, var(--accent) 70%, white);
+  --shadow:0 1px 3px rgba(0,0,0,.4),0 12px 32px rgba(0,0,0,.32);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--ui);
+  -webkit-font-smoothing:antialiased;line-height:1.8}
+a{color:color-mix(in srgb,var(--glow) 80%, var(--ink))}
+
+.top{display:flex;align-items:center;gap:14px;padding:16px 24px;background:var(--strip);
+  border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;backdrop-filter:saturate(1.1)}
+.back{font-size:13px;text-decoration:none;color:var(--ink-dim);border:1px solid var(--line);
+  background:var(--panel);border-radius:9px;padding:7px 12px;transition:.15s;white-space:nowrap}
+.back:hover{border-color:var(--glow);color:var(--glow)}
+.top .nm{font-size:14px;font-weight:700}
+.sp{flex:1}
+.tbtn{font-family:var(--ui);font-size:13px;cursor:pointer;border:1px solid var(--line);
+  background:var(--panel);color:var(--ink);border-radius:9px;padding:7px 12px}
+
+.wrap{max-width:700px;margin:0 auto;padding:24px 18px 60px}
+
+.hero{display:flex;gap:20px;align-items:flex-start;
+  background:color-mix(in srgb, var(--accent) 5%, var(--panel));
+  border:1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+  border-radius:20px;padding:26px;box-shadow:var(--shadow);margin-bottom:34px}
+[data-theme="dark"] .hero{background:color-mix(in srgb, var(--accent) 16%, var(--panel));
+  border-color:color-mix(in srgb, var(--accent) 40%, var(--line))}
+.hero .ic{width:68px;height:68px;border-radius:18px;flex:0 0 auto;color:var(--glow);
+  background:color-mix(in srgb, var(--glow) 14%, var(--panel));
+  border:1px solid color-mix(in srgb, var(--glow) 26%, transparent);
+  display:flex;align-items:center;justify-content:center}
+.hero .ic svg{width:36px;height:36px}
+.hero h1{margin:0 0 6px;font-size:24px;line-height:1.3}
+.hero p{margin:0 0 16px;color:var(--ink-dim);font-size:14px}
+.hero .open{display:inline-flex;align-items:center;gap:8px;font-size:14px;font-weight:700;
+  text-decoration:none;background:var(--glow);color:#fff;border-radius:11px;padding:11px 18px;
+  box-shadow:0 8px 20px color-mix(in srgb, var(--glow) 28%, transparent);transition:.15s}
+.hero .open:hover{filter:brightness(1.07);transform:translateY(-1px)}
+
+h2{font-size:17px;margin:36px 0 14px;padding-left:12px;
+  border-left:4px solid var(--glow);line-height:1.4}
+p{font-size:14px;color:var(--ink)}
+.lead{color:var(--ink-dim)}
+
+ol.steps{counter-reset:s;list-style:none;padding:0;margin:0}
+ol.steps>li{position:relative;padding:14px 16px 14px 52px;margin-bottom:10px;
+  background:var(--panel);border:1px solid var(--line);border-radius:12px;font-size:14px}
+ol.steps>li::before{counter-increment:s;content:counter(s);position:absolute;left:14px;top:13px;
+  width:26px;height:26px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  font-family:var(--mono);font-size:13px;font-weight:600;color:#fff;background:var(--glow)}
+ol.steps>li b{color:var(--ink)}
+
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:6px 0}
+.cards .c{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.cards .c .t{font-weight:700;font-size:13.5px;margin-bottom:4px}
+.cards .c .d{font-size:13px;color:var(--ink-dim)}
+.tag{display:inline-block;font-family:var(--mono);font-size:12px;padding:1px 7px;border-radius:6px;
+  background:color-mix(in srgb,var(--glow) 14%, var(--panel));color:var(--glow);
+  border:1px solid color-mix(in srgb,var(--glow) 26%, transparent)}
+
+.faq{margin:0}
+.faq dt{font-weight:700;font-size:14px;margin-top:16px}
+.faq dd{margin:5px 0 0;font-size:13.5px;color:var(--ink-dim)}
+
+.note{background:var(--panel2);border:1px solid var(--line);border-left:4px solid var(--glow);
+  border-radius:12px;padding:14px 16px;font-size:13px;color:var(--ink-dim);margin:18px 0}
+.note b{color:var(--ink)}
+ul.plain{font-size:14px;color:var(--ink);padding-left:20px}
+ul.plain li{margin:5px 0}
+.foot{margin-top:48px;padding-top:18px;border-top:1px solid var(--line);
+  font-size:12px;color:var(--ink-faint)}
+</style><style>
+.st{display:inline-block;font-size:12px;font-weight:700;padding:1px 8px;border-radius:6px;color:#fff}
+.st.ng{background:#d42a1e} .st.warn{background:#1d6fd6} .st.ok{background:#2e7d46}
+table.judge{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0}
+table.judge th,table.judge td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+table.judge th{background:var(--panel2);font-weight:700;white-space:nowrap}
+</style>
+</head>
+<body>
+
+<div class="top">
+  <a class="back" href="../index.html">← ハブに戻る</a>
+  <span class="nm">脚注照合</span><span style="color:var(--ink-faint);font-size:13px">操作マニュアル</span>
+  <span class="sp"></span>
+  <button class="tbtn" id="themeBtn" title="表示切替">◑</button>
+</div>
+<div class="wrap">
+  <div class="hero">
+    <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 4h18M3 8h18M3 12h10"/><path d="M15.6 9.6v3" stroke-width="1.7"/><path d="M3 16h6" stroke-width="1.3"/><path d="M3 19.5h15" stroke-width="1.6"/></svg></div>
+    <div>
+      <h1>脚注照合</h1>
+      <p>本文中の注番号が、そのページか次のページの脚注に正しく入っているかを照合します。番号の打ち間違い・抜け・脚注の罫線の入れ忘れも知らせます。</p>
+      <a class="open" href="../check/footnote-check.html" target="_blank" rel="noopener">ツールを開く（別タブ）→</a>
+    </div>
+  </div>
+
+  <h2>このツールでできること</h2>
+  <p class='lead'>本文PDFの文字情報から、<b>本文の注番号</b>（本文より小さい上付きの数字、またはルビで入れた数字）と、<b>脚注</b>（罫線から下の小さい文字のうち、行頭が番号の行）を読み取り、番号どうしを対応づけます。見開きのPDFは左右のページに分けて調べ、単ページのPDFはそのまま調べます。PDFは外部に送信されません。</p>
+
+  <ol class="steps">
+    <li><b>PDFを読み込む。</b>画面中央に本文PDFをドラッグ＆ドロップするか、右上の <span class='tag'>PDFを選択</span> から開きます。</li>
+    <li><b>照合の条件を選ぶ。</b>読み込むと「照合の条件」の画面が出ます。本や雑誌の決まりに合わせて<b>注本文の位置として認める範囲</b>（次のページまで／同じ見開きの中／同じページのみ）を選び、見開きのPDFなら<b>綴じ方向</b>も選んで <span class='tag'>この条件で照合する</span>（Enterでも可）。2回目からは前回の選択が入っています。選んでいる間も読み取りは進んでいて、終わると問題のあるページが自動で表示されます。</li>
+    <li><b>結果の数を確認する。</b>右上のタイルに <span class="st ng">不一致</span> <span class="st warn">要確認</span> <span class="st ok">対応OK</span> の件数が出ます。不一致・要確認のタイルは<b>押すたびに次の指摘へ</b>移動します（タイルの下に「2/5 ▶」のように現在位置が出ます）。</li>
+    <li><b>指摘を順に見る。</b>右側の「文書全体の指摘」の行をクリックするか、上部の <span class='tag'>指摘 ‹ ›</span>（キーボードではスペース／Shift＋スペース）で順に移動します。その箇所まで拡大して移動し、注番号と脚注が<b>点滅</b>して位置を示します。</li>
+    <li><b>プレビューで確かめる。</b>注番号と脚注は枠で囲まれ、線で結ばれています。枠や線をクリックすると、その組が強調されます。対応先が別のPDFページにあるときは、番号の横に<b>小窓</b>が開き、相手の位置を見せます（小窓の「移動」でそのページへ）。</li>
+    <li><b>ページを送る。</b>上部の <span class='tag'>ページ « ‹ 番号 › »</span>、左の一覧、またはキーボードの ↑ ↓ で移動します。見開きのとき、グレーになっている側のページをクリックすると、そちらに切り替わります。</li>
+    <li><b>必要なら記録する。</b><span class='tag'>CSV</span> で全件の照合結果を保存できます。判定がおかしいときは、その行の <span class='tag'>👎 誤検知?</span> から報告してください。</li>
+  </ol>
+
+  <h2>判定の基準</h2>
+  <table class="judge">
+    <tr><th><span class="st ok">OK</span></th><td>注番号と同じページに脚注がある。または、<b>本文の最終行</b>の注番号で、脚注が次のページにある。</td></tr>
+    <tr><th><span class="st warn">要確認</span></th><td>脚注が次のページにあるが、注番号が本文の<b>下から2行目より上</b>にある（注の入る位置の間違いの可能性）。<br>注番号の飛び・重複・順序の乱れ。<br>本文側に注番号が見つからない脚注。<br>まとめて付けた注番号の書き方が、文書のほかの箇所とそろっていない。たとえば <span class='tag'>5）6）</span> のように先頭にも「）」を付ける書き方が多い文書で <span class='tag'>7、8）</span> があると要確認、逆に先頭に「）」を付けない書き方が多い文書では <span class='tag'>5）6）</span> の方を要確認にします。<br>区切りの記号の混在：カンマの全角「，」と半角「,」が混ざっている（例：<span class='tag'>9），10）</span> と <span class='tag'>11）, 12）</span>）、ほかと違う区切り（「、」「・」など）を使っている、注番号の閉じかっこ「）」と「)」の全角・半角が混ざっている。<br>脚注との対応は取れていても、表記の確認のため知らせます。</td></tr>
+    <tr><th><span class="st ng">不一致</span></th><td>脚注が同じページにも次のページにもない／2ページ以上離れている（詳細設定で「同じ見開きの中」にしたときは、めくった次のページにあるものも不一致）。<br>文書のほかのページでは罫線を使っているのに、脚注の<b>罫線がない</b>（入れ忘れの可能性。そのページは級数で脚注を判定します）。</td></tr>
+  </table>
+  <div class='note'><b>番号の打ち間違いの手がかり：</b>対応の取れない注番号の近くに、番号の合わない脚注があるときは「どちらかの番号の打ち間違い？」と表示し、2つを赤い線で結びます。注番号は「1」から始まるたびに新しい系列（別の論文・章）として数えます。</div>
+
+  <h2>画面の見かた</h2>
+  <div class="cards">
+    <div class="c"><div class="t">プレビューの枠と線</div><div class="d">枠＝注番号・脚注の番号（色は判定）、線＝対応、緑の点線の囲み＝脚注の領域、緑の太線＝脚注の罫線。赤の点線と「✕ 罫線なし」は罫線の入れ忘れです。</div></div>
+    <div class="c"><div class="t">左のページ一覧</div><div class="d">ノンブルを読み取って「p.16」のように表示し、PDFのページ（P9左など）を小さく添えます。ノンブルがない扉などは PDF のページで表示します。</div></div>
+    <div class="c"><div class="t">文書全体の指摘（右上）</div><div class="d">不一致・要確認をすべて並べます。行をクリックするとその箇所へ移動します。</div></div>
+    <div class="c"><div class="t">表示中のページ（右下）</div><div class="d">表示中のページの注番号・脚注の一覧と、脚注の領域をどう判定したか（罫線／級数）を表示します。</div></div>
+  </div>
+  <p>右上の <span class='tag'>判定条件 ▸</span> を押すと、判定の基準と見かたの説明を開けます（普段は閉じておけます）。</p>
+
+  <h2>読み取れる番号の書き方</h2>
+  <ul class="plain">
+    <li>数字だけ：<span class='tag'>1</span> <span class='tag'>１</span>（全角も可）</li>
+    <li>前に記号・「注」：<span class='tag'>※1</span> <span class='tag'>＊2</span> <span class='tag'>*3</span> <span class='tag'>†4</span> <span class='tag'>注5</span></li>
+    <li>かっこ付き：<span class='tag'>(6)</span> <span class='tag'>（7）</span> <span class='tag'>8）</span> <span class='tag'>［9］</span> <span class='tag'>〔10〕</span> <span class='tag'>【11】</span></li>
+    <li>後ろに記号：<span class='tag'>12＊</span> <span class='tag'>※13）</span>　脚注側は <span class='tag'>14.</span> のような書き方も読めます。</li>
+    <li><b>まとめて付けた注番号</b>：<span class='tag'>5）6）</span> <span class='tag'>9），10）</span> <span class='tag'>11）, 12）</span> は1つずつの注番号として、<span class='tag'>2）－4）</span> のような範囲は 2・3・4 として照合します。</li>
+    <li>上付きのほか、<b>ルビで入れた注番号</b>（行間に載せた番号）も読み取れます。</li>
+  </ul>
+
+  <h2>詳細設定</h2>
+  <p>上部の <span class='tag'>詳細設定 ▸</span> で次を変えられます。変えるとすぐに再判定します（PDFの読み直しは不要）。</p>
+  <ul class="plain">
+    <li><b>注本文の位置として認める範囲</b>：次のページまで（標準）／<b>同じ見開きの中</b>（めくらずに見える範囲。めくった次のページに注本文があれば不一致）／同じページのみ</li>
+    <li><b>見開きPDFの扱い</b>：自動判定（標準）／左右に分ける／分けない</li>
+    <li><b>綴じ方向</b>：左綴じ・横組み（標準）／右綴じ（見開きを左右に分けたときのページ順）</li>
+    <li><b>脚注の領域の見分け方</b>：罫線＋級数（標準）／級数のみ</li>
+    <li><b>本文の注番号</b>：上付きの小さい数字（標準）／小さい数字すべて</li>
+  </ul>
+
+  <h2>うまくいかないとき</h2>
+  <dl class="faq">
+    <dt>本文の注番号が1つも見つからない</dt>
+    <dd>文字がアウトライン化・画像化されたPDFは照合できません。文字が生きているPDFを使ってください。注番号が上付きになっていない組版では、詳細設定の「本文の注番号」を「小さい数字すべて」にして試してください。</dd>
+    <dt>縦組みの本は？</dt>
+    <dd>現在は横組みの脚注にのみ対応しています。縦組みのPDFを読み込むと、その旨を表示します。</dd>
+    <dt>本文中の数式（10² など）が注番号として出る</dt>
+    <dd>上付きの小さい数字は注番号として読むため、数式の指数が「不一致」に出ることがあります。内容を見て判断してください。</dd>
+    <dt>図や表の中の数字を拾っている／脚注を見落としている</dt>
+    <dd>その行の <span class='tag'>👎 誤検知?</span>、または右上の <span class='tag'>フィードバック</span> から報告してください。該当箇所の画像が添付され、判定の改良に使います。</dd>
+    <dt>Acrobatで番号を打ち替えたPDF</dt>
+    <dd>打ち替えた数字は1文字ずつ別の文字になりますが、並んでいる上付きの数字はつなげて1つの番号として読みます。</dd>
+  </dl>
+
+  <div class="foot">検版ハブ｜脚注照合 操作マニュアル。ツール本体・ハブと同じフォルダ構成に置いてください。内容は随時更新できます。 ｜ © FUJIWARA PRINTING.inc</div>
+</div>
+<script>
+(function(){
+  var K='kenpan-hub-theme';
+  function set(t){document.documentElement.setAttribute('data-theme',t);try{localStorage.setItem(K,t);}catch(e){}}
+  set((function(){try{return localStorage.getItem(K)||'light';}catch(e){return 'light';}})());
+  document.getElementById('themeBtn').onclick=function(){
+    var d=document.documentElement.getAttribute('data-theme')==='dark';set(d?'light':'dark');
+  };
+})();
+</script>
+<script src="../assets/kenpan-nav.js"></script>
+</body>
+</html>

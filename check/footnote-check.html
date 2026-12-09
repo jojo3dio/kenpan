@@ -1,0 +1,1958 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>脚注照合 — 注番号と脚注の位置チェック</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+/* ---------- light（萌黄） ---------- */
+:root{
+  --bg:#f3f7ea; --panel:#ffffff; --panel2:#eef4e1; --line:#d8e2c6;
+  --ink:#1f2616; --ink-dim:#5d6a4c; --ink-faint:#8d9a7b;
+  --acc:#65a30d; --acc-strong:#4d7c0f; --acc-bg:#e8f3d3; --acc-ink:#ffffff;
+  --err:#d42a1e; --err-bg:#fbe6e3; --warn:#1d6fd6; --warn-bg:#e3eefc;
+  --ok:#2e7d46; --ok-bg:#e4f1e7;
+  --stage:#e9f0db; --shadow:0 1px 4px rgba(40,60,20,.12);
+  --mono:'JetBrains Mono',ui-monospace,monospace;
+  --ui:'Zen Kaku Gothic New',system-ui,sans-serif;
+}
+/* ---------- dark ---------- */
+[data-theme="dark"]{
+  --bg:#11140d; --panel:#181d12; --panel2:#212819; --line:#334026;
+  --ink:#e7eedb; --ink-dim:#a6b391; --ink-faint:#748160;
+  --acc:#a3d65c; --acc-strong:#bde67f; --acc-bg:#233219; --acc-ink:#11180a;
+  --err:#ff6b5b; --err-bg:#3a1a16; --warn:#6aa8ff; --warn-bg:#14243d;
+  --ok:#5cc47e; --ok-bg:#15301f;
+  --stage:#0d100a; --shadow:0 2px 10px rgba(0,0,0,.5);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--ui);font-size:14px;transition:background .2s,color .2s}
+.app{display:flex;flex-direction:column;height:100vh}
+
+/* ---------- header ---------- */
+header{display:flex;align-items:center;gap:16px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);flex:0 0 auto}
+.brand{display:flex;align-items:center;gap:11px;white-space:nowrap}
+.mk{width:26px;height:26px;display:flex;align-items:center;justify-content:center;color:var(--acc)}
+.mk svg{width:24px;height:24px}
+.brand b{font-weight:700;font-size:16px;letter-spacing:.02em}
+.brand span{color:var(--ink-faint);font-size:12px}
+.sp{flex:1}
+.tools{display:flex;align-items:center;gap:8px}
+button,.btn{font-family:var(--ui);font-size:13px;cursor:pointer;border:1px solid var(--line);background:var(--panel2);color:var(--ink);border-radius:7px;padding:7px 12px;transition:.15s}
+button:hover,.btn:hover{border-color:var(--acc);background:var(--acc-bg)}
+button:disabled{opacity:.45;cursor:not-allowed}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:700}
+.btn.primary:hover{filter:brightness(1.06);background:var(--acc)}
+.icobtn{padding:7px 10px}
+
+/* 詳細設定（普段は畳んでおく） */
+.hdr-opt{position:relative}
+.opt-toggle{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--ink-dim);white-space:nowrap}
+.opt-toggle svg{width:14px;height:14px}
+.opt-toggle .car{font-size:9px;color:var(--ink-faint);transition:transform .15s}
+.opt-toggle[aria-expanded="true"]{border-color:var(--acc);color:var(--acc-strong);background:var(--acc-bg)}
+.opt-toggle[aria-expanded="true"] .car{transform:rotate(90deg)}
+.opt-drawer{position:absolute;right:0;top:100%;margin-top:6px;z-index:30;display:flex;flex-direction:column;gap:12px;
+  width:340px;padding:14px 16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 30px rgba(20,30,10,.2)}
+.opt-drawer.collapsed{display:none}
+.opt-row{display:flex;flex-direction:column;gap:5px}
+.opt-row>label{font-size:11px;color:var(--ink-faint);letter-spacing:.04em}
+.seg{display:flex;gap:4px;flex-wrap:wrap}
+.seg button{font-size:12px;padding:5px 10px;color:var(--ink-dim)}
+.seg button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:700}
+.opt-note{font-size:11px;color:var(--ink-faint);line-height:1.6;border-top:1px dashed var(--line);padding-top:9px}
+
+/* ---------- progress ---------- */
+.banner{display:none;align-items:center;gap:12px;padding:8px 16px;background:var(--acc-bg);border-bottom:1px solid var(--line);font-size:12px;color:var(--ink-dim)}
+.banner.show{display:flex}
+.bar{flex:1;height:6px;background:var(--panel2);border-radius:3px;overflow:hidden}
+.bar>i{display:block;height:100%;width:0;background:var(--acc);transition:width .15s}
+.bar.indet>i{width:35%;transition:none;animation:indet 1.1s ease-in-out infinite}
+@keyframes indet{0%{margin-left:-35%}100%{margin-left:100%}}
+.spin{flex:0 0 auto;width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--acc);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:2.4s}.bar.indet>i{animation-duration:2.4s}}
+
+/* ---------- body ---------- */
+.main{flex:1;display:flex;min-height:0}
+.col{display:flex;flex-direction:column;min-height:0}
+.left{flex:0 0 232px;border-right:1px solid var(--line);background:var(--panel)}
+.center{flex:1;background:var(--stage);position:relative;display:flex;flex-direction:column;overflow:hidden;min-width:0}
+.canvaswrap{flex:1;position:relative;overflow:auto;cursor:grab}
+.canvaswrap.grabbing{cursor:grabbing}
+.right{flex:0 0 380px;border-left:1px solid var(--line);background:var(--panel);overflow:hidden;display:flex;flex-direction:column}
+.rpane{overflow:auto;min-height:0;margin:0 10px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.right{background:var(--bg)}
+.right>.colhd,.right>.tiles,.right>.condpanel{background:var(--bg)}
+#issuePane{flex:0 1 auto;max-height:46%}
+#pagePane{flex:1 1 auto}
+.phd{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:7px;padding:9px 12px;font-weight:700;font-size:13px;
+  border-bottom:1px solid var(--line);background:var(--panel2);border-radius:9px 9px 0 0}
+.phd svg{width:15px;height:15px;color:var(--acc-strong);flex:0 0 auto}
+#pagePane .phd{background:var(--acc-bg)}
+.phd .pgname{font-family:var(--mono);margin-left:3px}
+.hcount{font-size:12px;font-weight:500;color:var(--ink-dim)}
+.hstat{font-size:11.5px;font-weight:700}
+.hstat.NG{color:var(--err)} .hstat.WARN{color:var(--warn)} .hstat.OK{color:var(--ok)}
+.kv.bad{background:var(--err-bg);border-left:3px solid var(--err);padding-left:8px}
+.plabel{font-family:var(--mono);font-weight:600;margin-right:8px}
+.plabel i,.pdfl,.pno i{font-style:normal;font-size:10px;color:var(--ink-faint);margin-left:5px;font-weight:400;font-family:var(--mono)}
+.colhd{height:38px;line-height:34px;padding:0 13px;font-size:12px;color:var(--ink-dim);border-bottom:1px solid var(--line);
+  background:var(--panel);letter-spacing:.04em;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.colhd .cnt{margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--ink-faint)}
+
+/* drop */
+.drop{margin:auto;max-width:540px;text-align:center;padding:40px}
+.dropzone{border:2px dashed var(--line);border-radius:14px;padding:46px 30px;background:var(--panel);transition:.18s;cursor:pointer}
+.dropzone.hot{border-color:var(--acc);background:var(--acc-bg)}
+.dropzone h2{margin:.4em 0 .2em;font-size:18px}
+.dropzone p{margin:.2em 0;color:var(--ink-dim);font-size:13px;line-height:1.7}
+.dropmk{width:64px;height:64px;margin:0 auto 10px;color:var(--acc);opacity:.85}
+.dzload{display:none;border:2px solid var(--line);border-radius:14px;padding:46px 30px;background:var(--panel);text-align:center}
+.dzload.show{display:block}
+.dzload .spin{width:34px;height:34px;border-width:3px;margin:0 auto 16px}
+.dzload h2{margin:.4em 0 .2em;font-size:18px}
+.dzload p{margin:.2em 0;color:var(--ink-dim);font-size:13px}
+.dzload .bar{height:6px;max-width:260px;margin:18px auto 0}
+
+/* page list */
+.plist{overflow:auto;flex:1}
+.prow{display:flex;align-items:center;gap:9px;padding:8px 13px;border-bottom:1px solid var(--line);cursor:pointer;font-size:13px}
+.prow:hover{background:var(--panel2)}
+.prow.sel{background:var(--acc-bg);box-shadow:inset 3px 0 0 var(--acc)}
+.prow.quiet{opacity:.55}
+.pno{font-family:var(--mono);color:var(--ink);min-width:82px;font-size:12px;font-weight:600}
+.dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;background:var(--line)}
+.dot.NG{background:var(--err)} .dot.WARN{background:var(--warn)} .dot.OK{background:var(--ok)}
+.prow .lbl{flex:1;color:var(--ink-dim);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.empty-msg{padding:24px 16px;color:var(--ink-faint);text-align:center;font-size:13px;line-height:1.7}
+
+/* viewer */
+.viewer{position:relative;display:inline-block;margin:18px}
+#pageCanvas{display:block;box-shadow:var(--shadow);background:#fff}
+#overlay{position:absolute;left:0;top:0;pointer-events:none}
+#tagLayer{position:absolute;inset:0;pointer-events:none;overflow:visible}
+.otag{position:absolute;color:#fff;font-weight:700;padding:0 .5em;border-radius:5px;white-space:nowrap;letter-spacing:.02em;
+  box-shadow:0 1px 4px rgba(0,0,0,.35);border:1.5px solid rgba(255,255,255,.9);font-family:var(--ui)}
+.otag.dim{opacity:.55}
+.grp{display:flex;align-items:center;gap:5px}
+.glabel{font-size:11px;color:var(--ink-faint);letter-spacing:.08em;margin-right:2px}
+.tsep{width:1px;height:24px;background:var(--line)}
+.navbtn{font-size:13px;line-height:1;min-width:30px;height:30px;padding:0 7px;border-radius:6px;font-family:var(--mono)}
+.navbtn.iss{color:var(--err);border-color:color-mix(in srgb,var(--err) 45%,var(--line));background:var(--err-bg);font-weight:700}
+.navbtn.iss:hover{border-color:var(--err);background:var(--err-bg);filter:brightness(1.04)}
+.navbtn:disabled{opacity:.4}
+.pginput{width:46px;font-family:var(--mono);font-size:12px;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:6px;text-align:center}
+.pginput:focus{outline:none;border-color:var(--acc)}
+.val{font-family:var(--mono);font-size:12px;color:var(--ink-dim)}
+.pvlabel{font-family:var(--mono);font-weight:600;font-size:12px;color:var(--acc-strong);background:var(--acc-bg);border-radius:6px;padding:4px 8px;min-width:48px;text-align:center}
+.isscnt{min-width:40px;text-align:center}
+.issnav.none .navbtn.iss{color:var(--ink-faint);border-color:var(--line);background:var(--panel2)}
+@media (max-width:1440px){ .brand span{display:none} }
+.zoomctl{position:absolute;right:14px;bottom:12px;z-index:5;display:flex;align-items:center;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:9px;padding:4px 6px;box-shadow:var(--shadow)}
+.zoomctl button{font-size:14px;line-height:1;min-width:30px;height:28px;padding:0 6px;border-radius:6px;font-family:var(--mono)}
+.zoomctl button#zFit{font-size:11px;min-width:auto;padding:0 9px;font-family:var(--ui)}
+.zoomctl #zoomhint{font-size:11px;color:var(--ink-dim);font-family:var(--mono);min-width:42px;text-align:center}
+.chk.act{box-shadow:inset 0 0 0 2px var(--acc)}
+.chk .jumpto{flex:0 0 auto;font-size:10.5px;font-family:var(--mono);padding:2px 7px;border-radius:6px;white-space:nowrap}
+/* summary tiles */
+.tiles{display:flex;gap:8px;padding:12px 13px;background:var(--panel);flex:0 0 auto}
+.tile{flex:1;border:1px solid var(--line);border-radius:9px;padding:9px;text-align:center;background:var(--panel2)}
+.tile b{display:block;font-family:var(--mono);font-size:20px;line-height:1.1}
+.tile span{font-size:11px;color:var(--ink-dim)}
+.tile.NG b{color:var(--err)} .tile.WARN b{color:var(--warn)} .tile.OK b{color:var(--ok)}
+.tile{position:relative}
+.tile.jump{cursor:pointer;transition:.12s}
+.tile .tnext{display:block;font-style:normal;font-size:10px;font-family:var(--mono);margin-top:3px;color:currentColor;opacity:.75}
+.tile.NG .tnext{color:var(--err)} .tile.WARN .tnext{color:var(--warn)}
+.condbtn{margin-left:auto;font-size:11px;padding:3px 9px;border-radius:6px;color:var(--ink-dim)}
+.condbtn .car{font-size:9px;display:inline-block;transition:transform .15s}
+.condbtn[aria-expanded="true"]{border-color:var(--acc);background:var(--acc-bg);color:var(--acc-strong)}
+.condbtn[aria-expanded="true"] .car{transform:rotate(90deg)}
+.condpanel{flex:0 0 auto;padding:10px 13px;border-bottom:1px solid var(--line);background:var(--panel2);font-size:11.5px;line-height:1.65;color:var(--ink-dim)}
+.condpanel .cl{margin-bottom:5px}
+.condpanel .cd{margin-top:7px;color:var(--ink-faint)}
+.condpanel .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.condpanel .sw.NG{background:var(--err)} .condpanel .sw.WARN{background:var(--warn)} .condpanel .sw.OK{background:var(--ok)}
+.peek{position:absolute;z-index:6;background:var(--panel);border:3px solid var(--peekc,var(--acc));border-radius:10px;box-shadow:0 14px 34px rgba(0,0,0,.32)}
+.peek::before{content:"";position:absolute;top:calc(var(--ay,40px) - 11px);width:0;height:0;border:11px solid transparent}
+.peek[data-side="L"]::before{left:-25px;border-right:14px solid var(--peekc,var(--acc))}
+.peek[data-side="R"]::before{right:-25px;border-left:14px solid var(--peekc,var(--acc))}
+.peek.noarrow::before{display:none}
+.peekhd{display:flex;align-items:center;gap:6px;padding:7px 8px 7px 12px;font-size:12.5px;color:var(--ink-dim);border-bottom:1px solid var(--line);background:var(--panel2);border-radius:8px 8px 0 0}
+.peekhd b{color:var(--ink);font-size:14px}
+.peekhd button{font-size:11.5px;padding:4px 10px;border-radius:6px}
+#peekCanvas{border-radius:0 0 8px 8px}
+#peekCanvas{display:block;width:100%;height:auto;background:#fff}
+.tile.jump:hover{border-color:currentColor;filter:brightness(1.03)}
+
+/* result cards */
+.cards{padding:12px 13px;display:flex;flex-direction:column;gap:13px}
+.card{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
+.card>.h{display:flex;align-items:center;gap:8px;padding:9px 11px;font-weight:700;font-size:13px;border-bottom:1px solid var(--line);background:var(--panel2)}
+.card.NG>.h{background:var(--err-bg)} .card.WARN>.h{background:var(--warn-bg)} .card.OK>.h{background:var(--ok-bg)}
+.pill{font-family:var(--mono);font-size:11px;padding:2px 7px;border-radius:11px;border:1px solid var(--line);font-weight:600}
+.pill.NG{color:var(--err);border-color:var(--err)} .pill.WARN{color:var(--warn);border-color:var(--warn)} .pill.OK{color:var(--ok);border-color:var(--ok)}
+.chk{display:flex;align-items:flex-start;gap:8px;padding:7px 11px;border-bottom:1px solid var(--line);font-size:12px;cursor:pointer}
+.chk:last-child{border-bottom:0}
+.chk:hover{background:var(--panel2)}
+.chk .mark{flex:0 0 auto;font-family:var(--mono);font-weight:600;min-width:14px}
+.chk.NG .mark{color:var(--err)} .chk.WARN .mark{color:var(--warn)} .chk.OK .mark{color:var(--ok)}
+.chk .body{flex:1;min-width:0}
+.chk .body .t{display:block;font-weight:500}
+.chk .body .d{display:block;color:var(--ink-dim);font-size:11px;margin-top:1px;word-break:break-all;line-height:1.55}
+.chk.NG{background:var(--err-bg);border-left:3px solid var(--err);padding-left:8px}
+.chk.NG .body .t{color:var(--err);font-weight:700}
+.chk.WARN .body .t{color:var(--warn);font-weight:700}
+.chk.WARN{background:var(--warn-bg);border-left:3px solid var(--warn);padding-left:8px}
+.chk .num{font-family:var(--mono);font-weight:600;color:var(--ink)}
+.chk .where{flex:0 0 auto;font-size:10.5px;color:var(--ink-faint);font-family:var(--mono);white-space:nowrap}
+@keyframes chkflash{0%,100%{box-shadow:none}35%{box-shadow:0 0 0 3px color-mix(in srgb, var(--acc) 60%, transparent)}}
+.chk.flash{animation:chkflash 1.1s ease}
+.chk .issfb{margin-left:auto;background:var(--panel2);border:1px solid var(--line);color:var(--ink-faint);cursor:pointer;font-size:10.5px;font-weight:600;
+  border-radius:6px;padding:2px 8px;line-height:1.4;white-space:nowrap;flex:0 0 auto}
+.chk .issfb:hover{color:var(--err);border-color:var(--err);background:var(--err-bg)}
+.note{padding:11px 13px;color:var(--ink-dim);font-size:12px;line-height:1.65}
+.kv{padding:8px 11px;border-bottom:1px solid var(--line);font-size:12px}
+.kv .k{color:var(--ink-faint);font-size:11px;margin-bottom:2px}
+.kv .v{font-family:var(--mono);word-break:break-all}
+.foot{padding:9px 13px;border-top:1px solid var(--line);color:var(--ink-faint);font-size:11px;line-height:1.65}
+.kp-strip{flex:0 0 auto;display:flex;align-items:center;justify-content:flex-end;padding:4px 14px;border-top:1px solid var(--line);background:var(--panel);font-size:11px;color:var(--ink-dim)}
+.hidden{display:none!important}
+
+/* ---- フィードバック（他のKENPANツールと同形） ---- */
+.fbbtn{flex:0 0 auto;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--acc-ink);background:var(--acc);border:1px solid var(--acc);
+  border-radius:7px;padding:7px 12px;white-space:nowrap}
+.fbbtn:hover{filter:brightness(1.08);background:var(--acc)}
+.fbbtn svg{width:15px;height:15px}
+.fbmodal{position:fixed;inset:0;z-index:1000;display:none;align-items:center;justify-content:center;background:rgba(12,16,8,.55);backdrop-filter:blur(3px)}
+.fbmodal.show{display:flex}
+.fbcard{width:min(460px,92vw);max-height:90vh;overflow-y:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.fbcard h3{margin:0 0 4px;font-size:15px;font-weight:700}
+.fbcard .fbsub{margin:0 0 16px;font-size:11.5px;color:var(--ink-dim);line-height:1.6}
+.fbfield{margin-bottom:13px}
+.fbfield label{display:block;font-size:11.5px;font-weight:600;color:var(--ink-dim);margin-bottom:5px}
+.fbfield label .req{color:var(--err);margin-left:3px}
+.fbfield select,.fbfield input,.fbfield textarea{width:100%;font-family:var(--ui);font-size:13px;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:8px 10px;resize:vertical}
+.fbfield textarea{min-height:64px;line-height:1.5}
+.fbfield .fbhint{font-family:var(--mono);font-size:10.5px;color:var(--ink-faint);margin-top:4px;word-break:break-all}
+.fbrow2{display:flex;gap:9px}
+.fbrow2 .fbfield{flex:1}
+.fbverdict{display:flex;gap:7px}
+.fbverdict button{flex:1;font-size:12px;color:var(--ink-dim);padding:8px 4px;line-height:1.35}
+.fbverdict button.on{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700}
+.fbverdict button .vm{display:block;font-size:10px;font-weight:400;opacity:.85}
+.fbactions{display:flex;gap:9px;margin-top:18px}
+.fbactions button{flex:1;font-size:13px;border-radius:8px;padding:10px}
+.fbactions .fbsend{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:700}
+.fbactions .fbsend:hover{filter:brightness(1.06);background:var(--acc)}
+.fbnote{margin-top:12px;font-size:11px;line-height:1.6;padding:9px 11px;border-radius:8px;background:var(--err-bg);color:var(--err);border:1px solid var(--err)}
+.cmcard{width:min(560px,94vw)}
+.cmfile{font-family:var(--mono);color:var(--ink);font-weight:600}
+.cmrow{margin:14px 0}
+.cmlabel{font-size:12px;font-weight:700;color:var(--ink-dim);margin-bottom:7px}
+.cmlabel .req{color:var(--err);margin-left:3px}
+.cmopts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.cmopts.two{grid-template-columns:repeat(2,1fr)}
+.cmopts button{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:10px 11px;border-radius:9px;line-height:1.4}
+.cmopts button b{font-size:13px}
+.cmopts button span{font-size:11px;color:var(--ink-dim)}
+.cmopts button.on{background:var(--acc-bg);border:2px solid var(--acc);padding:9px 10px}
+.cmopts button.on b{color:var(--acc-strong)}
+.cmhint{font-size:11.5px;color:var(--err);min-height:16px}
+.cmnote{margin:10px 0 0;font-size:11px;color:var(--ink-faint);text-align:center}
+.fbactions .fbsend:disabled{opacity:.45;cursor:not-allowed;filter:none}
+.fbnote.ok{background:var(--ok-bg);color:var(--ok);border-color:var(--ok)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <span class="mk" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 4h18M3 8h18M3 12h10"/><path d="M15.6 9.6v3" stroke-width="1.7"/><path d="M3 16h6" stroke-width="1.3"/><path d="M3 19.5h15" stroke-width="1.6"/><circle cx="4.2" cy="19.5" r=".1" stroke-width="2.6"/></svg></span>
+      <b>脚注照合</b><span>注番号↔脚注の位置チェッカー <small style="opacity:.6;font-size:11px">rev.2026-12-08</small></span>
+    </div>
+    <div class="sp"></div>
+    <div class="tools">
+      <div class="grp navgrp hidden" id="navgrp">
+        <span class="glabel">ページ</span>
+        <button class="navbtn" id="pFirst" type="button" title="最初のページ（Home）">«</button>
+        <button class="navbtn" id="pPrev" type="button" title="前のページ（↑）">‹</button>
+        <input id="pgInput" class="pginput" type="number" min="1" value="1" title="ページ番号を入力してEnter">
+        <span class="val" id="pvTotal">/ –</span>
+        <button class="navbtn" id="pNext" type="button" title="次のページ（↓）">›</button>
+        <button class="navbtn" id="pLast" type="button" title="最後のページ（End）">»</button>
+        <span class="pvlabel" id="pvLabel">—</span>
+      </div>
+      <div class="tsep navgrp hidden"></div>
+      <div class="grp navgrp issnav hidden" id="issnav">
+        <span class="glabel">指摘</span>
+        <button class="navbtn iss" id="issPrev" type="button" title="前の指摘へ（Shift+Space）">‹</button>
+        <span class="val isscnt" id="issCnt">—</span>
+        <button class="navbtn iss" id="issNext" type="button" title="次の指摘へ（Space）">›</button>
+      </div>
+      <div class="tsep navgrp hidden"></div>
+      <div class="hdr-opt">
+        <button class="opt-toggle" id="optToggle" type="button" aria-expanded="false" title="判定の細かい設定">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+          <span>詳細設定</span><span class="car">▸</span>
+        </button>
+        <div class="opt-drawer collapsed" id="optDrawer">
+          <div class="opt-row"><label>注本文の位置として認める範囲</label>
+            <div class="seg" data-opt="nextPage"><button data-v="1" class="on">次のページまで</button><button data-v="spread" title="見開きの中（めくらずに見える範囲）。めくった次のページに注本文があれば不一致">同じ見開きの中</button><button data-v="0">同じページのみ</button></div></div>
+          <div class="opt-row"><label>見開きPDFの扱い</label>
+            <div class="seg" data-opt="spread"><button data-v="auto" class="on">自動判定</button><button data-v="spread">左右に分ける</button><button data-v="single">分けない</button></div></div>
+          <div class="opt-row"><label>綴じ方向（見開きを左右に分けたときのページ順）</label>
+            <div class="seg" data-opt="binding"><button data-v="left" class="on">左綴じ（横組み）</button><button data-v="right">右綴じ</button></div></div>
+          <div class="opt-row"><label>注の領域の見分け方</label>
+            <div class="seg" data-opt="useRule"><button data-v="1" class="on">罫線＋級数</button><button data-v="0">級数のみ</button></div></div>
+          <div class="opt-row"><label>本文の注番号</label>
+            <div class="seg" data-opt="needRaise"><button data-v="1" class="on">上付きの小さい数字</button><button data-v="0">小さい数字すべて</button></div></div>
+          <div class="opt-note">変更するとすぐに再判定します（PDFの読み直しは不要）。注番号は「1」から始まるたびに新しい系列として数えます。</div>
+        </div>
+      </div>
+      <button class="icobtn" id="btnTheme" title="明暗切替">◐</button>
+      <button id="btnCsv" disabled title="照合結果をCSVで保存">CSV</button>
+      <button id="btnReset" disabled>リセット</button>
+      <button id="btnOpen" class="btn primary">PDFを選択</button>
+      <input type="file" id="file" accept="application/pdf" class="hidden">
+      <button class="fbbtn" id="fbOpen" title="この検版結果についてのフィードバックを送信（検出の正誤・気づいた点）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>フィードバック</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="banner" id="banner">
+    <span class="spin" id="bannerSpin" aria-hidden="true"></span>
+    <span id="bannerText" role="status" aria-live="polite">解析中…</span>
+    <div class="bar"><i id="barFill"></i></div>
+    <button id="btnCancel" class="icobtn">中止</button>
+  </div>
+
+  <div class="main">
+    <div class="col left">
+      <div class="colhd">ページ<span class="cnt" id="pcount"></span></div>
+      <div class="plist" id="plist"><div class="empty-msg">PDF未読込</div></div>
+    </div>
+
+    <div class="col center">
+      <div class="canvaswrap" id="canvaswrap">
+        <div class="drop" id="drop">
+          <div class="dropzone" id="dropzone">
+            <div class="dropmk" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 4h18M3 8h18M3 12h10"/><path d="M15.6 9.6v3" stroke-width="1.4"/><path d="M3 16h6" stroke-width="1.1"/><path d="M3 19.5h15" stroke-width="1.3"/></svg></div>
+            <h2>本文PDFをドラッグ＆ドロップ</h2>
+            <p>またはクリックして選択（このPDFは外部に送信されません）</p>
+            <p style="margin-top:14px;color:var(--ink-faint)">本文中の上付きの注番号が、そのページか次のページの<br>脚注（罫線から下の小さい文字）に入っているかを照合します。<br>見開きのPDFは左右のページに分けて調べます。</p>
+          </div>
+          <div class="dzload" id="dzload" role="status" aria-live="polite">
+            <div class="spin" aria-hidden="true"></div>
+            <h2 id="dzloadTitle">PDFを読み込み中…</h2>
+            <p id="dzloadSub">ファイルは外部に送信されません</p>
+            <div class="bar indet"><i></i></div>
+          </div>
+        </div>
+        <div class="viewer hidden" id="viewer">
+          <canvas id="pageCanvas"></canvas>
+          <canvas id="overlay"></canvas>
+          <div id="tagLayer"></div>
+        </div>
+      </div>
+      <div class="peek hidden" id="peek">
+        <div class="peekhd"><span id="peekTitle">—</span><span class="sp" style="flex:1"></span>
+          <button type="button" id="peekGo" title="このページに移動">移動</button><button type="button" id="peekClose" title="閉じる">✕</button></div>
+        <canvas id="peekCanvas"></canvas>
+      </div>
+      <div class="zoomctl hidden" id="zoomctl">
+        <button id="zOut" title="縮小">−</button>
+        <span id="zoomhint">100%</span>
+        <button id="zIn" title="拡大">＋</button>
+        <button id="zFit" title="全体表示">全体</button>
+      </div>
+    </div>
+
+    <div class="col right">
+      <div class="colhd">照合結果<button class="condbtn" id="condBtn" type="button" aria-expanded="false" title="判定の条件とプレビューの見方">判定条件 <span class="car">▸</span></button></div>
+      <div class="condpanel hidden" id="condPanel">
+        <div class="cl"><span class="sw NG"></span><b>不一致</b>　注本文が同じページにも次のページにもない／遠く離れたページにある／罫線の入れ忘れ</div>
+        <div class="cl"><span class="sw WARN"></span><b>要確認</b>　注本文が次のページにあるが、注番号が本文の最終行ではない／番号の飛び・重複／本文側に注番号のない脚注</div>
+        <div class="cl"><span class="sw OK"></span><b>OK</b>　同じページの脚注、または最終行の注番号で次のページの脚注</div>
+        <div class="cd">本文の注番号＝本文より小さい上付きの数字。脚注＝罫線から下の、行頭が番号の行。罫線のないページは級数（本文より小さいまとまり）で判定し、文書の他のページで罫線を使っていれば「罫線なし」として知らせます。注番号は「1」から始まるたびに新しい系列として数えます。</div>
+        <div class="cd">プレビュー：枠＝注番号・脚注の番号（色は判定）、線＝対応、緑の点線の囲み＝注の領域、太線＝注の罫線。枠や線をクリックするとその組を強調します。</div>
+      </div>
+      <div class="tiles" id="tiles"><div class="empty-msg" style="padding:6px 0">—</div></div>
+      <div class="rpane" id="issuePane">
+        <div class="phd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>文書全体の指摘</span><span class="sp" style="flex:1"></span><span id="issPill"></span></div>
+        <div id="issueList"><div class="empty-msg">—</div></div>
+      </div>
+      <div class="rpane grow" id="pagePane">
+        <div class="phd" id="pageHd"><span>表示中のページ</span></div>
+        <div id="pageList"></div>
+      </div>
+
+    </div>
+  </div>
+  <div class="kp-strip">© FUJIWARA PRINTING.inc</div>
+</div>
+
+<!-- ============ 読み込み時の条件確認 ============ -->
+<div class="fbmodal" id="condModal">
+  <div class="fbcard cmcard">
+    <h3>照合の条件を選んでください</h3>
+    <p class="fbsub"><span id="cmFile" class="cmfile"></span><br><span id="cmKind"></span>（選んでいる間に読み取りを進めています）</p>
+    <div class="cmrow">
+      <div class="cmlabel">注本文の位置として認める範囲<span class="req">*</span></div>
+      <div class="cmopts">
+        <button type="button" data-np="1"><b>次のページまで</b><span>めくった次のページに注本文が入るのも認める</span></button>
+        <button type="button" data-np="spread"><b>同じ見開きの中</b><span>めくらずに見える範囲だけ。めくった次のページは不一致</span></button>
+        <button type="button" data-np="0"><b>同じページのみ</b><span>注番号と同じページに注本文がないと不一致</span></button>
+      </div>
+    </div>
+    <div class="cmrow" id="cmBindRow">
+      <div class="cmlabel">綴じ方向（見開きを左右に分けたときのページ順）</div>
+      <div class="cmopts two">
+        <button type="button" data-bind="left"><b>左綴じ（横組み）</b><span>左のページが先</span></button>
+        <button type="button" data-bind="right"><b>右綴じ</b><span>右のページが先</span></button>
+      </div>
+    </div>
+    <div class="cmhint" id="cmHint"></div>
+    <div class="fbactions">
+      <button type="button" class="fbcancel" id="cmCancel">やめる</button>
+      <button type="button" class="fbsend" id="cmGo">この条件で照合する</button>
+    </div>
+    <p class="cmnote">あとから右上の「詳細設定」でも変えられます。</p>
+  </div>
+</div>
+
+<!-- ============ フィードバック（他のKENPANツールと同形） ============ -->
+<div class="fbmodal" id="fbModal">
+  <div class="fbcard">
+    <h3>フィードバックを送信</h3>
+    <p class="fbsub">この検版結果について気づいた点を送ってください。検出の正誤を集めて、判定ロジックの改良に使います。<br>※該当箇所（または表示中のページ）の画像を含みます。PDFファイル全体は送信されません。</p>
+    <div class="fbfield">
+      <label>検出結果は正しかった？<span class="req">*</span></label>
+      <div class="fbverdict" id="fbVerdict">
+        <button type="button" data-v="correct">正しい<span class="vm">妥当な検出</span></button>
+        <button type="button" data-v="false_positive">誤検知<span class="vm">出すぎ</span></button>
+        <button type="button" data-v="missed">見逃し<span class="vm">出てない</span></button>
+      </div>
+    </div>
+    <div class="fbrow2">
+      <div class="fbfield">
+        <label>種別</label>
+        <select id="fbCategory">
+          <option value="">（選択しない）</option>
+          <option value="本文の注番号">本文の注番号</option>
+          <option value="脚注の番号">脚注の番号</option>
+          <option value="注の領域・罫線">注の領域・罫線</option>
+          <option value="注の位置">注の位置（同ページ・次ページ）</option>
+          <option value="番号の飛び・重複">番号の飛び・重複</option>
+          <option value="その他">その他</option>
+        </select>
+      </div>
+      <div class="fbfield">
+        <label>ページ</label>
+        <input id="fbPage" type="text" placeholder="例: P2左">
+      </div>
+    </div>
+    <div class="fbfield">
+      <label>ファイル名</label>
+      <input id="fbFile" type="text" placeholder="自動入力されます" readonly>
+      <div class="fbhint" id="fbFileHint"></div>
+    </div>
+    <div class="fbfield">
+      <label>自由コメント</label>
+      <textarea id="fbComment" placeholder="例：P5左の注22を見つけられていない など"></textarea>
+    </div>
+    <div class="fbfield">
+      <label>お名前・担当（必須）</label>
+      <input id="fbReporter" type="text" name="name" autocomplete="name" placeholder="例：プリプレス部 組版 中田">
+    </div>
+    <div class="fbfield">
+      <label>メールアドレス（必須・対応のご連絡用）</label>
+      <input id="fbEmail" type="email" name="email" autocomplete="email" inputmode="email" placeholder="例：tanaka@fujiwara-i.com">
+      <span style="display:block;font-size:10.5px;opacity:.7;margin-top:3px">社内アドレス（@fujiwara-i.com）のみ。一度入れると次回から自動で入ります。</span>
+    </div>
+    <div class="fbactions">
+      <button type="button" class="fbcancel" id="fbCancel">キャンセル</button>
+      <button type="button" class="fbsend" id="fbSend">送信する</button>
+    </div>
+    <div class="fbnote" id="fbNote" style="display:none"></div>
+  </div>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+const CMAP_URL="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/";
+const $=s=>document.querySelector(s);
+
+/*CORE-BEGIN*/
+/* ============================================================
+   脚注照合コア（pdf.js に依存するのは extractPageGeom だけ）
+   座標はすべて scale=1 のデバイス座標（左上原点・pt）
+   ============================================================ */
+const FN = {};
+FN.Z2H = s => (s||"").replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0)-0xFEE0));
+FN.clean = s => (s||"").replace(/[\u0000-\u001F 　]/g, " ");
+/* 注番号として読める文字列 → 数値（「注3」「*3」「※3」「(3)」「3)」「［3］」等を許容） */
+FN.REF_RE = /^[\s]*(?:注|＊|\*|※|†|‡|＃|#)?[\s]*[（(［\[〔【〈<＜]?[\s]*([0-9]{1,3})[\s]*[)）］\]〕】〉>＞]?[\s]*(?:＊|\*|※|†)?[\s]*$/;
+FN.REF_PIECE_RE = /^[\s注※＊*†‡（(［\[〔【〈<＜0-9０-９)）］\]〕】〉>＞,，、・\-－‐–—〜～]+$/;
+FN.isRefPiece = s => { const t=FN.clean(s).trim(); return t.length>0 && t.length<=16 && FN.REF_PIECE_RE.test(t); };
+/* 「2）－4）」「5）6）」「7、8）」「11）, 12）」のようにまとめて付いた注番号を分ける。
+   戻り値: [{n, i0, i1, closed, range:前の番号からの範囲指定か}]（読めない並びは null） */
+FN.parseRefGroup = function(str){
+  const s = FN.Z2H(FN.clean(str));
+  const re = /(?:注|※|＊|\*|†|‡)?\s*([（(［\[〔【〈<＜])?\s*([0-9]{1,3})\s*([)）］\]〕】〉>＞])?\s*(?:＊|\*|※|†)?/g;
+  const out = []; let pos = 0, m;
+  while((m = re.exec(s))){
+    if(m[0]==='' ){ re.lastIndex++; continue; }
+    const sep = s.slice(pos, m.index);
+    if(out.length===0){ if(sep.trim()) return null; }
+    else if(sep.trim() && !/^[\s,，、・\-－‐–—〜～]+$/.test(sep)) return null;
+    out.push({n:parseInt(m[2],10), i0:m.index, i1:m.index+m[0].length, closed:!!m[3], open:!!m[1], closeCh:m[3]||'', sep: out.length ? sep.replace(/\s/g,'') : null,
+              range: out.length>0 && /[\-－‐–—〜～]/.test(sep)});
+    pos = m.index + m[0].length;
+  }
+  if(!out.length) return null;
+  if(s.slice(pos).trim() && !/^[\s,，、・]+$/.test(s.slice(pos))) return null;
+  out.len = s.length;
+  return out;
+};
+FN.parseRefNum = s => { const m = FN.Z2H(FN.clean(s)).match(FN.REF_RE); return m ? parseInt(m[1],10) : null; };
+/* 注本文の行頭：番号のあとに区切り（空白・タブ）が来るもの */
+FN.NOTE_HEAD_RE = /^\s*(?:注|＊|\*|※|†|‡|＃|#)?\s*([（(［\[〔【〈<＜]?)\s*([0-9]{1,3})(\s*)([)）］\]〕】〉>＞.．:：]?(?:＊|\*|※|†)?)(\s*)(?=[^0-9]|$)/;
+FN.UNIT_RE = /^\s*(?:頁|ページ|年|月|日|条|項|号|巻|章|節|編|回|版|歳|件|円|万|億|%|％|・|，|,|\.|．|、|。|ー|－|-|〜|～)/;
+
+/* ---------- pdf.js からページの文字と水平線を取り出す ---------- */
+FN.extractPageGeom = async function(pdfjsLib, page){
+  const vp = page.getViewport({scale:1});
+  const U = pdfjsLib.Util, O = pdfjsLib.OPS;
+  const tc = await page.getTextContent();
+  const items = []; let vert = 0, horz = 0;
+  for(const it of tc.items){
+    if(!it.str) continue;
+    const st = FN.clean(it.str);
+    if(!st.trim()) continue;
+    const m = U.transform(vp.transform, it.transform);
+    const size = Math.hypot(it.transform[2], it.transform[3]) || Math.abs(m[3]) || 0;
+    if(size < 2.5) continue;
+    const style = tc.styles && tc.styles[it.fontName];
+    if(style && style.vertical) vert += st.length; else horz += st.length;
+    // 回転した文字（縦書きの欧文など）は対象外
+    if(Math.abs(it.transform[1]) > Math.abs(it.transform[0])*0.2) continue;
+    items.push({str: st, x: m[4], y: m[5], w: (it.width||0), size, font: it.fontName});
+  }
+  const hlines = [];
+  try{
+    const ol = await page.getOperatorList();
+    const F = ol.fnArray, A = ol.argsArray;
+    let ctm = vp.transform.slice(); const stack = []; let pend = null;
+    const dev = (x,y) => U.applyTransform([x,y], ctm);
+    for(let i=0;i<F.length;i++){
+      const f = F[i], a = A[i];
+      if(f===O.save) stack.push(ctm.slice());
+      else if(f===O.restore){ const c=stack.pop(); if(c) ctm=c; }
+      else if(f===O.transform) ctm = U.transform(ctm, a);
+      else if(f===O.paintFormXObjectBegin){ stack.push(ctm.slice()); if(Array.isArray(a[0])&&a[0].length===6) ctm=U.transform(ctm,a[0]); }
+      else if(f===O.paintFormXObjectEnd){ const c=stack.pop(); if(c) ctm=c; }
+      else if(f===O.constructPath){
+        const mm = a[2];
+        if(mm && isFinite(mm[0]) && isFinite(mm[2])){
+          const p = [dev(mm[0],mm[2]), dev(mm[1],mm[2]), dev(mm[0],mm[3]), dev(mm[1],mm[3])];
+          const xs=p.map(q=>q[0]), ys=p.map(q=>q[1]);
+          pend = {x0:Math.min(...xs), x1:Math.max(...xs), y0:Math.min(...ys), y1:Math.max(...ys)};
+        } else pend = null;
+      }
+      else if(f===O.stroke||f===O.closeStroke||f===O.fill||f===O.eoFill||f===O.fillStroke||f===O.eoFillStroke||f===O.closeFillStroke||f===O.closeEOFillStroke){
+        if(pend){
+          const w = pend.x1-pend.x0, h = pend.y1-pend.y0;
+          if(w >= 15 && h <= 1.6) hlines.push({x0:pend.x0, x1:pend.x1, y:(pend.y0+pend.y1)/2});
+        }
+        pend = null;
+      }
+      else if(f===O.endPath) pend = null;
+    }
+  }catch(e){}
+  return {W: vp.width, H: vp.height, items, hlines, vertical: vert > horz*1.5 && vert > 50};
+};
+
+/* ---------- 見開きを半ページに割り、論理ページ列を作る ---------- */
+FN.splitPages = function(geoms, opts){
+  const out = [];
+  geoms.forEach((g, pi) => {
+    const spread = opts.spread==='spread' ? true : opts.spread==='single' ? false : (g.W/g.H > 1.15);
+    // スラグ（ページ外の印字）を除外：天地4%以内
+    const edge = g.H*0.04;
+    const its = g.items.filter(t => t.y > edge && t.y < g.H-edge);
+    const halves = spread
+      ? [{side:'L', x0:0, x1:g.W/2}, {side:'R', x0:g.W/2, x1:g.W}]
+      : [{side:'', x0:0, x1:g.W}];
+    if(spread && opts.binding==='right') halves.reverse();
+    for(const hf of halves){
+      const mid = t => t.x + Math.max(0,t.w)/2;
+      const hi = its.filter(t => mid(t) >= hf.x0 && mid(t) < hf.x1);
+      const hl = g.hlines.filter(l => (l.x0+l.x1)/2 >= hf.x0 && (l.x0+l.x1)/2 < hf.x1 && (l.x1-l.x0) < (hf.x1-hf.x0)*0.95);
+      out.push({pdfPage: pi+1, side: hf.side, x0: hf.x0, x1: hf.x1, W:g.W, H:g.H,
+                items: hi, hlines: hl, blank: !hi.some(t=>t.str.trim().length), vertical: g.vertical});
+    }
+  });
+  return out;
+};
+
+/* 行にまとめる（上付きの小さい数字は別扱い済みの前提でもそのまま入れてよい） */
+FN.groupLines = function(items){
+  const s = items.slice().sort((a,b)=>a.y-b.y||a.x-b.x);
+  const lines = [];
+  for(const t of s){
+    let ln = null;
+    for(let k=lines.length-1;k>=0 && k>=lines.length-4;k--){
+      const L = lines[k];
+      if(Math.abs(L.y - t.y) <= Math.max(1.2, Math.min(L.size, t.size)*0.35)){ ln=L; break; }
+    }
+    if(!ln){ ln={y:t.y, size:t.size, items:[]}; lines.push(ln); }
+    ln.items.push(t);
+    if(t.size > ln.size) ln.size = t.size;
+  }
+  for(const L of lines){
+    L.items.sort((a,b)=>a.x-b.x);
+    let str = "", lastX = null;
+    for(const t of L.items){
+      if(lastX!=null && t.x - lastX > t.size*0.25) str += " ";
+      str += t.str; lastX = t.x + t.w;
+    }
+    L.str = str;
+    const first = L.items.find(t => t.str.trim());
+    L.x = first ? first.x + (t=>{ const m=t.str.match(/^\s*/); return m[0].length ? t.w*m[0].length/Math.max(1,t.str.length) : 0; })(first) : 0;
+    L.x1 = Math.max(...L.items.map(t=>t.x+t.w));
+    // 行の代表サイズ：文字数で重み付けした最頻値
+    const cnt = {};
+    for(const t of L.items){ const k=t.size.toFixed(1); cnt[k]=(cnt[k]||0)+t.str.replace(/\s/g,"").length; }
+    L.mainSize = +Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0][0];
+  }
+  return lines;
+};
+
+/* 文書全体の本文サイズ（文字数の最頻） */
+FN.bodySizeOf = function(pages){
+  const cnt = {};
+  for(const p of pages) for(const t of p.items){ const k=t.size.toFixed(1); cnt[k]=(cnt[k]||0)+t.str.replace(/\s/g,"").length; }
+  const e = Object.entries(cnt).sort((a,b)=>b[1]-a[1]);
+  return e.length ? +e[0][0] : 10;
+};
+
+/* ---------- 1論理ページの解析：注の領域・本文の注番号・注本文の番号 ---------- */
+FN.analyzeHalf = function(P, opts, bodySize){
+  const res = {refs:[], notes:[], rule:null, area:null, method:'none'};
+  if(P.blank || P.vertical) return res;
+  // 上付き候補（小さい・数字だけ）
+  const isSupCand = t => FN.isRefPiece(t.str) && /[0-9０-９]/.test(t.str) && t.size <= bodySize*0.8;
+  const isSepPiece = t => FN.isRefPiece(t.str) && !/[0-9０-９]/.test(t.str) && t.size <= bodySize*0.8;
+  const normal = P.items;
+  const lines = FN.groupLines(P.items.filter(t => !(isSupCand(t) && t.size <= bodySize*0.72)));
+  if(!lines.length) return res;
+  const pitchOf = L => L.mainSize*1.9;
+
+  // 注の領域の下端：罫線（または開始行）から下へ、行間が開きすぎない範囲
+  const blockBelow = (yTop, xLeft) => {
+    const cand = lines.filter(L => L.y > yTop && (xLeft==null || L.x1 > xLeft));
+    const blk = []; let prev = yTop;
+    for(const L of cand){
+      if(L.y - prev > Math.max(pitchOf(L), 4) * (blk.length ? 1.6 : 1.4)) break;
+      blk.push(L); prev = L.y;
+    }
+    return blk;
+  };
+
+  // ① 罫線による判定
+  let best = null;
+  if(opts.useRule !== false){
+    for(const r of P.hlines){
+      const above = lines.filter(L => L.y < r.y - 1);
+      const blk = blockBelow(r.y + 0.5, r.x0 - 2);
+      if(!above.length || !blk.length) continue;
+      // 罫線の左端が、下の文字の左端とそろっていること（トンボ・装飾罫の除外）
+      const minX = Math.min(...blk.map(L=>L.items[0].x));
+      if(Math.abs(minX - r.x0) > Math.max(6, blk[0].mainSize*1.2)) continue;
+      const belowSize = median(blk.map(L=>L.mainSize));
+      const aboveSize = median(above.map(L=>L.mainSize));
+      if(belowSize > aboveSize*0.96 && belowSize > bodySize*0.96) continue;   // 注は本文より小さい
+      const bottom = blk[blk.length-1].y;
+      // ページ下端まで続くまとまりの上の罫線を選ぶ（表・図の罫線を避ける）。同じなら上の罫線
+      if(!best || bottom > best.bottom + 1 || (Math.abs(bottom-best.bottom)<=1 && r.y < best.r.y)) best = {r, blk, bottom};
+    }
+  }
+  let area = null;
+  if(best){ area = {y0: best.r.y, y1: best.blk[best.blk.length-1].y + 2, x0: best.r.x0 - 2, lines: best.blk}; res.rule = best.r; res.method='rule'; }
+
+  // ② 罫線がない場合：ページ下部の、本文より小さい級数のまとまり
+  if(!area && opts.useSize !== false){
+    const content = lines.slice().sort((a,b)=>a.y-b.y);
+    let i = content.length-1, blk = [];
+    while(i >= 0){
+      const L = content[i];
+      if(L.mainSize > bodySize*0.92) break;
+      if(blk.length && blk[0].y - L.y > pitchOf(L)*1.8) break;
+      blk.unshift(L); i--;
+    }
+    // 柱・ノンブルだけの小さい行を拾わないよう、注の書き出しを含むこと＋本文行が上にあること
+    if(blk.length && i >= 0 && blk.some(L => FN.noteHead(L, null) != null)){
+      area = {y0: blk[0].y - blk[0].mainSize - 1, y1: blk[blk.length-1].y + 2, x0: Math.min(...blk.map(L=>L.x)) - 2, lines: blk};
+      res.method = 'size';
+    }
+  }
+  res.area = area;
+  // 本文の最終行（注の領域より上で、本文の級数の行のうち一番下。ノンブルだけの行は除く）
+  const bodyLines = lines.filter(L => L.mainSize >= bodySize*0.9 && (!area || L.y < area.y0 - 0.5)
+                                   && !/^[\s0-9０-９ivxIVX\-–—]*$/.test(L.str));
+  res.lastBodyY = bodyLines.length ? Math.max(...bodyLines.map(L=>L.y)) : null;
+  res.bodyPitch = bodySize*1.6;
+
+  // 注本文の番号（ぶら下げ：番号行は続き行より左に出る）
+  if(area){
+    // 続き行（番号で始まらない行）の左端の最頻値。番号行がそれより左に出ていればぶら下げ組
+    const cont = area.lines.filter(L => !FN.NOTE_HEAD_RE.test(FN.Z2H(L.str)));
+    const contX = cont.length ? mode(cont.map(L=>Math.round(L.x))) : null;
+    for(const L of area.lines){
+      const n = FN.noteHead(L, contX);
+      if(n!=null) res.notes.push({n, x:L.x, y:L.y, size:L.mainSize, str:L.str.trim().slice(0,60), pg:P});
+    }
+  }
+
+  // 本文中の上付き番号
+  const bodyBottom = area ? area.y0 : Infinity;
+  // 上付きの番号のかけら（Acrobatで打ち替えた1文字ずつの数字や、「－4）」「, 12）」のような続き）を、
+  // 同じ高さで並んでいるものどうしつなげて1つのまとまりにする
+  const sups = P.items.filter(t => isSupCand(t) || isSepPiece(t)).sort((a,b)=>a.y-b.y||a.x-b.x);
+  const merged = [];
+  for(const t of sups){
+    const L = merged[merged.length-1];
+    if(L && Math.abs(L.y-t.y) < Math.max(L.size,t.size)*0.3){
+      const gap = t.x - (L.x+L.w), sz = Math.max(L.size,t.size);
+      const joined = L.str.trim()+t.str.trim();
+      if(gap < sz*0.8 && gap > -sz*1.0 && FN.isRefPiece(joined)){
+        merged[merged.length-1] = Object.assign({}, L, {str: joined, w: Math.max(L.x+L.w, t.x+t.w)-L.x, size: sz});
+        continue;
+      }
+    }
+    merged.push(Object.assign({}, t));
+  }
+  for(const t of merged){
+    if(t.y >= bodyBottom - 0.5) continue;                 // 注の領域の中は対象外
+    const grp = FN.parseRefGroup(t.str);
+    if(!grp) continue;
+    // 付いている本文の文字（大きい文字）を探す。上付きなら同じ行、ルビで入れた注番号なら
+    // すぐ下の行の文字の真上に載る。番号より下にある（＝番号が上に出ている）文字を優先する
+    let nb = null, best = Infinity;
+    for(const o of normal){
+      if(o.size < t.size*1.2) continue;
+      const dy = o.y - t.y;                                   // 正＝番号が上に出ている
+      if(Math.abs(dy) > o.size*1.35) continue;
+      const gap = Math.max(o.x - (t.x+t.w), t.x - (o.x+o.w), 0);
+      if(gap > o.size*3) continue;
+      const raisedHere = dy > o.size*0.12;
+      // 上に出ている文字を最優先、その中で近いもの（ルビは文字に重なるので gap=0）
+      const score = (raisedHere ? 0 : 1000) + gap*3 + Math.abs(dy);
+      if(score < best){ best = score; nb = o; }
+    }
+    if(!nb) continue;                                      // 孤立した小さい数字（図版内など）は対象外
+    const dyN = nb.y - t.y;
+    const raised = dyN > nb.size*0.12;
+    if(opts.needRaise !== false && !raised) continue;     // 上付きでない小さい数字（下付き等）は対象外
+    if(raised && dyN > nb.size*0.62){
+      // ルビの位置：番号の左右が本文の文字に重なっていること（行間の図版の数字などを除く）
+      const over = Math.min(t.x+t.w, nb.x+nb.w) - Math.max(t.x, nb.x);
+      if(over < t.w*0.3) continue;
+      t.ruby = true;
+    }
+    // まとまりを1つずつの注番号に分ける。位置は文字の並びから割り振る
+    const raw = FN.clean(t.str).trim();
+    // まとめて付けた注番号の書き方（先頭側の番号に「）」などの閉じがあるか）。文書全体でそろっているかを後で見る
+    const G = grp.length>1 ? {raw, lead: grp.slice(0,-1).every(g=>g.closed) ? 'closed' : grp.slice(0,-1).every(g=>!g.closed) ? 'open' : 'mixed',
+                              last: grp[grp.length-1].closed, toks: grp} : null;
+    const L = grp.len || raw.length;
+    let prevTok = null;
+    for(const g of grp){
+      if(g.range && prevTok && g.n > prevTok.n+1 && g.n - prevTok.n <= 30){
+        const sx = t.x + t.w*prevTok.i1/L, sw = Math.max(t.w*(g.i0-prevTok.i1)/L, 1);
+        for(let v=prevTok.n+1; v<g.n; v++)
+          res.refs.push({n:v, x:sx, y:t.y, w:sw, size:t.size, lineY:nb.y, ruby:!!t.ruby, implied:true, group:raw, pg:P});
+      }
+      res.refs.push({n:g.n, x:t.x + t.w*g.i0/L, y:t.y, w:Math.max(t.w*(g.i1-g.i0)/L, t.size*0.5), size:t.size,
+                     lineY: nb.y, ruby: !!t.ruby, group: grp.length>1?raw:null, grp: G, tok: g, pg:P});
+      prevTok = g;
+    }
+  }
+  res.refs.sort((a,b)=> (a.lineY-b.lineY > 2 ? 1 : b.lineY-a.lineY > 2 ? -1 : a.x-b.x));
+  return res;
+};
+FN.noteHead = function(L, contX){
+  const s = FN.Z2H(L.str);
+  const m = s.match(FN.NOTE_HEAD_RE);
+  if(!m) return null;
+  const rest = s.slice(m[0].length);
+  if(!rest.trim()) return null;                           // 数字だけの行（ノンブル等）
+  if(!/[^\s0-9.,、，・\-]/.test(rest)) return null;          // 数字の並び（表など）
+  if(FN.UNIT_RE.test(rest)) return null;                  // 「６ 頁」「2019年」など続き行の数字
+  const sep = !!(m[1] || m[4] || /\s/.test(m[3]+m[5]) || /^\s/.test(rest));   // 番号のあとの区切り（空白・括弧）
+  if(contX!=null){
+    // ぶら下げ組なら番号行は続き行より左に出る。そろっている組版は区切りを条件にする
+    const out = L.x < contX - 1.5;
+    if(!out && !sep) return null;
+  } else if(!sep) return null;
+  return parseInt(m[2],10);
+};
+function median(a){ const s=a.slice().sort((p,q)=>p-q); return s.length? s[Math.floor(s.length/2)] : 0; }
+function mode(a){ const c={}; let b=null,bc=-1; for(const v of a){ c[v]=(c[v]||0)+1; if(c[v]>bc){bc=c[v];b=v;} } return b; }
+
+/* ---------- 文書全体の照合 ---------- */
+FN.matchAll = function(pages, opts){
+  // 内容のある論理ページだけで「次ページ」を数える
+  const seq = pages.filter(p => !p.blank);
+  seq.forEach((p,k) => { p.k = k; });
+  const refs = [], notes = [];
+  for(const p of seq){ p.res.refs.forEach(r=>{ r.k=p.k; refs.push(r); }); p.res.notes.forEach(n=>{ n.k=p.k; notes.push(n); }); }
+  const issues = [];
+  // 注本文の位置として認める範囲：'next'＝同じページか次のページ／'spread'＝同じ見開きの中／'same'＝同じページのみ
+  const mode = opts.nextPage===false ? 'same' : opts.nextPage===true || opts.nextPage==null ? 'next' : opts.nextPage;
+  const allow = mode==='same' ? 0 : 1;
+  const rangeTxt = mode==='same' ? '同じページ' : mode==='spread' ? '同じ見開き' : '同じページか次のページ';
+  const noneTxt  = mode==='same' ? 'このページに' : mode==='spread' ? '同じ見開きの中に' : 'このページにも次のページにも';
+  // 2つのページが同じ見開きか：見開きPDFを左右に分けたものは同じPDFページ、単ページPDFはノンブル（偶数と次の奇数で1見開き）
+  const sameSpread = (a, b) => {
+    if(a.side && b.side) return a.pdfPage === b.pdfPage;
+    if(a.nombre!=null && b.nombre!=null) return b.nombre === a.nombre+1 && a.nombre % 2 === 0;
+    return true;   // 判断できないときは次のページまで認める
+  };
+  // まとめて付けた注番号の書き方を文書全体で数え、少ない方の書き方をしている箇所を知らせる
+  {
+    const groups = [...new Set(refs.filter(r=>r.grp).map(r=>r.grp))];
+    // 1つのまとまりへの指摘は、先頭の注番号にまとめて付ける（同じ指摘は1回だけ）
+    const addStyle = (g, msg) => { const first = refs.find(r=>r.grp===g && !r.implied); if(!first) return;
+      const a = first.styleWarn ? first.styleWarn.split('／') : []; if(!a.includes(msg)) a.push(msg); first.styleWarn = a.join('／'); };
+    const nC = groups.filter(g=>g.lead==='closed').length, nO = groups.filter(g=>g.lead==='open').length;
+    const major = nC>nO ? 'closed' : nO>nC ? 'open' : null;
+    for(const g of groups){
+      let warn = null;
+      if(g.lead==='mixed' || (major && g.lead!==major)){
+        warn = major==='closed' ? `まとめた注番号の書き方が、文書のほかの箇所（「）」あり ${nC}か所）と違います（「${g.raw}」）`
+             : major==='open'   ? `まとめた注番号の書き方が、文書のほかの箇所（先頭の番号に「）」なし ${nO}か所）と違います（「${g.raw}」）`
+             : `まとめた注番号の書き方を確認してください（「${g.raw}」）`;
+      } else if(!major && g.lead==='open' && g.last){
+        warn = `まとめた注番号の書き方を確認してください（「${g.raw}」：先頭の番号に「）」がありません）`;
+      }
+      if(warn) addStyle(g, warn);
+    }
+    // 区切りの記号（、，, ・ など）。範囲の「－」「〜」は別扱い
+    const isRangeSep = c => /^[\-－‐–—〜～]$/.test(c);
+    const sepOcc = [];   // {g, ch}
+    for(const g of groups) g.toks.forEach((t,i)=>{ if(i>0 && !isRangeSep(t.sep||'') ) sepOcc.push({g, ch:t.sep||''}); });
+    const cnt = a => { const m={}; a.forEach(x=>m[x]=(m[x]||0)+1); return m; };
+    const nameOf = ch => ch==='' ? '区切りなし' : `「${ch}」`;
+    // カンマの全角・半角の混在は、数に関係なく知らせる（少ない方。同数なら両方）
+    const cm = cnt(sepOcc.map(o=>o.ch).filter(c=>c==='，'||c===','));
+    if(cm['，'] && cm[',']){
+      const minor = cm['，']>cm[','] ? [','] : cm[',']>cm['，'] ? ['，'] : ['，',','];
+      for(const o of sepOcc) if(minor.includes(o.ch))
+        addStyle(o.g, `区切りのカンマに全角と半角が混在しています（全角「，」${cm['，']}か所・半角「,」${cm[',']}か所。ここは${o.ch==='，'?'全角':'半角'}）`);
+    }
+    // それ以外の区切りの違いは、はっきり多い書き方がある（2か所以上・2番目より多い）ときだけ
+    const sc = cnt(sepOcc.map(o=>o.ch)); const ranked = Object.entries(sc).sort((x,y)=>y[1]-x[1]);
+    if(ranked.length>1 && ranked[0][1]>=2 && ranked[0][1]>ranked[1][1]){
+      const maj = ranked[0][0];
+      for(const o of sepOcc){
+        if(o.ch===maj) continue;
+        if((o.ch==='，'||o.ch===',') && (maj==='，'||maj===',')) continue;   // カンマの幅は上で知らせ済み
+        addStyle(o.g, `区切りの記号が、文書のほかの箇所（${nameOf(maj)} ${ranked[0][1]}か所）と違います（ここは${nameOf(o.ch)}）`);
+      }
+    }
+    // 閉じかっこの全角・半角（単独の注番号も含めて数える）
+    const closes = refs.filter(r=>r.tok && r.tok.closeCh).map(r=>({r, ch:r.tok.closeCh}));
+    const wide = ch => /[）］〕】〉＞]/.test(ch);
+    const nW = closes.filter(c=>wide(c.ch)).length, nN = closes.length - nW;
+    if(nW && nN){
+      const minorWide = nW<nN ? true : nN<nW ? false : null;
+      for(const c of closes){
+        if(minorWide!==null && wide(c.ch)!==minorWide) continue;
+        const msg = `注番号の閉じかっこに全角と半角が混在しています（全角 ${nW}か所・半角 ${nN}か所。ここは${wide(c.ch)?'全角':'半角'}「${c.ch}」）`;
+        if(c.r.grp) addStyle(c.r.grp, msg); else c.r.styleWarn = (c.r.styleWarn ? c.r.styleWarn+'／' : '') + msg;
+      }
+    }
+  }
+  const used = new Set();
+  // 1回目：まず同じページの注本文と対応づけ、残りを次のページと対応づける
+  // （同じ番号が近くに2つあるとき、同じページにある方を優先するため）
+  for(const r of refs){
+    const hit = notes.find(n => n.n===r.n && !used.has(n) && n.k===r.k);
+    if(hit){ used.add(hit); r.note = hit; hit.ref = r; r.where = 'same'; r.status='OK'; }
+  }
+  for(const r of refs){
+    if(r.note || !allow) continue;
+    const hit = notes.find(n => n.n===r.n && !used.has(n) && n.k===r.k+1 && (mode!=='spread' || sameSpread(r.pg, n.pg)));
+    if(hit){ used.add(hit); r.note = hit; hit.ref = r; r.where = 'next'; r.status='OK';
+      // 次のページに送ってよいのは、本文の最終行に付いた注番号だけ
+      const last = r.pg.res.lastBodyY;
+      r.lastLine = last!=null && r.lineY >= last - r.pg.res.bodyPitch*0.5;
+      if(!r.lastLine){ r.status='WARN'; r.where='next-mid';
+        r.msg = `注 ${r.n} の本文が次のページ（${pageLabel(hit.pg)}）にあります。注番号が本文の最終行ではないので、注の入る位置を確認してください`; }
+    }
+  }
+  // 2回目：残った注番号を、近くのページ（前後3ページ）の未対応の注本文と対応づけ
+  let prev = null;
+  for(const r of refs){
+    if(!r.note){
+      const same = notes.filter(n => n.n===r.n);
+      const far = same.filter(n => !used.has(n) && Math.abs(n.k-r.k)<=3).sort((a,b)=>Math.abs(a.k-r.k)-Math.abs(b.k-r.k))[0];
+      const dup = same.find(n => used.has(n) && n.k>=r.k-1 && n.k<=r.k+allow);
+      if(far){ used.add(far); r.note = far; far.ref = r; r.status='NG'; r.where='far';
+        r.msg = (mode==='spread' && far.k===r.k+1)
+          ? `注 ${r.n} の本文が、めくった次のページ（${pageLabel(far.pg)}）にあります（同じ見開きに入っていません）`
+          : `注 ${r.n} の本文が ${pageLabel(far.pg)} にあります（${rangeTxt}に入っていません）`; }
+      else if(dup){ r.status='WARN'; r.where='dup'; r.note = dup;
+        r.msg = `注番号 ${r.n} が近くで2回使われています（同じ注を2回参照しているか、番号の付け間違い）`; }
+      else { r.status='NG'; r.where='none';
+        r.msg = `注 ${r.n} の本文が、${noneTxt}見当たりません`; }
+    }
+    // 連番チェック（1 で新しい系列とみなす）
+    if(prev!=null && r.n !== 1 && r.n !== prev+1){
+      const w = r.n === prev ? `注番号 ${r.n} が続けて出ています（重複）` :
+                r.n > prev+1 ? `注番号が ${prev} の次に ${r.n} になっています（${prev+1}${r.n-prev>2?'〜'+(r.n-1):''} が抜けている可能性）` :
+                `注番号が ${prev} の次に ${r.n} に戻っています（順序の乱れ）`;
+      if(r.status==='OK'){ r.status='WARN'; r.msg = w; } else r.msg += `／${w}`;
+    }
+    if(r.styleWarn){
+      if(r.status==='OK'){ r.status='WARN'; r.msg = r.styleWarn + '。注本文との対応は取れています'; }
+      else r.msg += `／${r.styleWarn}`;
+    }
+    prev = r.n;
+  }
+  // 番号の打ち間違いの手がかり：対応の取れない注番号の近くに、対応の取れない脚注があれば知らせる
+  for(const r of refs){
+    if(r.where!=='none' && r.where!=='dup') continue;
+    const sus = notes.find(n => !used.has(n) && !n.suspectOf && n.k>=r.k && n.k<=r.k+allow);
+    if(!sus) continue;
+    r.suspect = sus; sus.suspectOf = r;
+    if(r.where==='dup'){   // 同じ番号の2回目で、近くに対応の取れない脚注がある＝番号の打ち間違いの可能性が高い
+      r.where='none'; r.note=null; r.status='NG';
+      r.msg = `注 ${r.n} の本文が見当たりません（注 ${r.n} は別の箇所の注番号と対応済み）`;
+    }
+    r.msg += `。${pageLabel(sus.pg)} に番号の合わない脚注 ${sus.n} があります（どちらかの番号の打ち間違い？）`;
+  }
+  for(const n of notes){
+    if(n.ref) { n.status = n.ref.status==='NG' ? 'NG' : 'OK'; if(n.status==='NG') n.msg = n.ref.msg; continue; }
+    n.status = 'WARN';
+    n.msg = n.suspectOf
+      ? `注 ${n.n} に対応する本文の注番号が見つかりません。${pageLabel(n.suspectOf.pg)} の注番号 ${n.suspectOf.n} と番号が食い違っている可能性があります`
+      : `注 ${n.n} に対応する本文の注番号が見つかりません（上付きでない・画像化などの可能性）`;
+  }
+  for(const p of seq){
+    const st = [...p.res.refs, ...p.res.notes].map(x=>x.status);
+    if(p.res.ruleMissing) st.push('NG');
+    p.status = st.includes('NG') ? 'NG' : st.includes('WARN') ? 'WARN' : (st.length ? 'OK' : null);
+  }
+  for(const p of pages) if(p.blank) p.status = null;
+  return {refs, notes};
+};
+function pdfLabel(p){ return p ? `P${p.pdfPage}${p.side==='L'?'左':p.side==='R'?'右':''}` : ''; }
+function pageLabel(p){ return p ? (p.nombre!=null ? `p.${p.nombre}` : pdfLabel(p)) : ''; }
+FN.pdfLabel = pdfLabel;
+FN.pageLabel = pageLabel;
+
+/* ---------- ノンブルの読み取り ----------
+   各ページの一番上（または一番下）の行が本文から離れていて、その行の端にある数字だけの文字をノンブルとみなす。
+   見つけた値は前後のページと「ページの並び」と矛盾しないものだけ採用し、扉などノンブルのないページは
+   前後のノンブルが一致して指す値で補う。 */
+FN.detectNombres = function(pages, bodySize){
+  pages.forEach((p,i)=>{ p.ord=i; p.nombre=null; p.nombreInferred=false; p._nb=null; });
+  for(const p of pages){
+    if(p.blank) continue;
+    const L = FN.groupLines(p.items);
+    if(L.length < 3) continue;
+    const cands = [];
+    const tryLine = (ln, nb) => {
+      if(!ln || !nb) return;
+      const gap = Math.abs(nb.y - ln.y);
+      if(gap < Math.max(ln.size, nb.size)*1.9) return;                // 本文と離れていない＝本文・注の行
+      if(p.res.area && p.res.area.lines.includes(ln)) return;
+      const its = ln.items.filter(t=>t.str.trim());
+      for(const t of [its[0], its[its.length-1]]){
+        const v = FN.Z2H(t.str).trim();
+        if(/^[0-9]{1,4}$/.test(v) && t.size >= bodySize*0.6) cands.push(+v);
+      }
+    };
+    tryLine(L[0], L[1]);
+    tryLine(L[L.length-1], L[L.length-2]);
+    if(cands.length) p._nb = cands[0];
+  }
+  const det = pages.filter(p=>p._nb!=null);
+  for(const p of det){
+    const ok = det.some(q => q!==p && Math.abs(q.ord-p.ord) <= 4 && (q._nb - q.ord) === (p._nb - p.ord));
+    if(ok) p.nombre = p._nb;
+  }
+  const anchors = pages.filter(p=>p.nombre!=null);
+  for(const p of pages){
+    if(p.blank || p.nombre!=null) continue;
+    let before=null, after=null;
+    for(const a of anchors){ if(a.ord<p.ord) before=a; else if(a.ord>p.ord && !after) after=a; }
+    const vb = before && p.ord-before.ord<=6 ? before.nombre + (p.ord-before.ord) : null;
+    const va = after && after.ord-p.ord<=6 ? after.nombre - (after.ord-p.ord) : null;
+    const v = (vb!=null && va!=null) ? (vb===va ? vb : null) : (vb!=null && p.ord-before.ord<=2 ? vb : va!=null && after.ord-p.ord<=2 ? va : null);
+    if(v!=null && v>0){ p.nombre=v; p.nombreInferred=true; }
+  }
+};
+
+FN.run = function(geoms, opts){
+  const pages = FN.splitPages(geoms, opts);
+  const bodySize = FN.bodySizeOf(pages.filter(p=>!p.blank));
+  for(const p of pages) p.res = FN.analyzeHalf(p, opts, bodySize);
+  if(opts.useNombre !== false) FN.detectNombres(pages, bodySize);
+  // 罫線の入れ忘れ：文書のどこかで罫線を使っているのに、このページは罫線がなく級数で判定した
+  const anyRule = pages.some(p => p.res.method==='rule');
+  for(const p of pages) p.res.ruleMissing = !!(opts.useRule!==false && anyRule && p.res.method==='size');
+  const m = FN.matchAll(pages, opts);
+  return {pages, bodySize, refs:m.refs, notes:m.notes};
+};
+/*CORE-END*/
+
+/* ============================================================
+   画面
+   ============================================================ */
+const RENDER_BOOST=2, ZMIN=0.5, ZMAX=8;
+let pdfDoc=null, geoms=[], R=null, list=[], selected=-1, cancelFlag=false, fbFileName="";
+let zoom=1, baseCssW=0, baseCssH=0, renderedPdfPage=0, renderScale=1;
+let fbIssues=[];
+const OPTS={nextPage:'1', spread:'auto', binding:'left', useRule:'1', needRaise:'1'};
+const optsForCore=()=>({nextPage:OPTS.nextPage==='1'?'next':OPTS.nextPage==='spread'?'spread':'same', spread:OPTS.spread, binding:OPTS.binding,
+  useRule:OPTS.useRule==='1', useSize:true, needRaise:OPTS.needRaise==='1'});
+const esc=s=>(s==null?"":String(s)).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const LBL=p=>FN.pageLabel(p);
+
+/* ---------- 詳細設定 ---------- */
+let optOpen=false;
+function setOpt(open){ optOpen=open; $("#optDrawer").classList.toggle('collapsed',!open); $("#optToggle").setAttribute('aria-expanded',open?"true":"false"); }
+$("#optToggle").onclick=e=>{ e.stopPropagation(); setOpt(!optOpen); };
+document.addEventListener('mousedown',e=>{ if(!optOpen) return; if($("#optDrawer").contains(e.target)||$("#optToggle").contains(e.target)) return; setOpt(false); });
+document.addEventListener('keydown',e=>{ if(e.key==="Escape"&&optOpen) setOpt(false); });
+document.querySelectorAll('.seg').forEach(seg=>{
+  seg.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+    seg.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b));
+    OPTS[seg.dataset.opt]=b.dataset.v;
+    try{ localStorage.setItem('footnote-kenpan-opts', JSON.stringify(OPTS)); }catch(e){}
+    if(geoms.length) recompute();
+  }));
+});
+(function restoreOpts(){
+  try{ const o=JSON.parse(localStorage.getItem('footnote-kenpan-opts')||"null"); if(!o) return;
+    for(const k in OPTS) if(o[k]!=null) OPTS[k]=String(o[k]);
+    document.querySelectorAll('.seg').forEach(seg=>seg.querySelectorAll('button').forEach(b=>b.classList.toggle('on',OPTS[seg.dataset.opt]===b.dataset.v)));
+  }catch(e){}
+})();
+
+/* ---------- テーマ ---------- */
+(function(){ try{ const t=localStorage.getItem('footnote-kenpan-theme'); if(t) document.documentElement.setAttribute('data-theme',t); }catch(e){} })();
+$("#btnTheme").onclick=()=>{
+  const r=document.documentElement, t=r.getAttribute('data-theme')==='dark'?'light':'dark';
+  r.setAttribute('data-theme',t); try{ localStorage.setItem('footnote-kenpan-theme',t); }catch(e){}
+  if(selected>=0) drawOverlay();
+};
+
+/* ---------- バナー・読み込み表示 ---------- */
+function showBanner(show,text,pct){
+  const b=$("#banner"); b.classList.toggle('show',show);
+  if(text!=null) $("#bannerText").textContent=text;
+  const bar=b.querySelector('.bar');
+  if(pct===-1) bar.classList.add('indet');
+  else if(pct!=null){ bar.classList.remove('indet'); $("#barFill").style.width=pct+"%"; }
+}
+function showLoading(show,title,sub){
+  $("#dzload").classList.toggle('show',show);
+  $("#dropzone").style.display=show?'none':'';
+  if(show){ $("#drop").classList.remove('hidden'); $("#viewer").classList.add('hidden'); $("#zoomctl").classList.add('hidden'); }
+  if(title!=null) $("#dzloadTitle").textContent=title;
+  if(sub!=null) $("#dzloadSub").textContent=sub;
+}
+
+/* ---------- 読込・解析 ---------- */
+async function loadFile(file){
+  if(!file||!(file.type==="application/pdf"||/\.pdf$/i.test(file.name||""))){ alert("PDFファイルを選択してください"); return; }
+  resetAll(true);
+  fbFileName=file.name||"";
+  showLoading(true,"PDFを読み込み中…",fbFileName);
+  showBanner(true,"PDFを読み込み中…",-1);
+  let spreadLike=false;
+  try{
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const buf=await file.arrayBuffer();
+    pdfDoc=await pdfjsLib.getDocument({data:buf,cMapUrl:CMAP_URL,cMapPacked:true}).promise;
+    $("#btnReset").disabled=false;
+    const v=(await pdfDoc.getPage(Math.min(2,pdfDoc.numPages))).getViewport({scale:1});
+    spreadLike = v.width/v.height > 1.15;
+  }catch(e){
+    showLoading(false); showBanner(false);
+    alert("PDFを読み込めませんでした：\n"+(e&&e.message?e.message:e)); return;
+  }
+  // 条件の確認（その間に文字と罫線の読み取りを進めておく）
+  cancelFlag=false; geoms=[];
+  const doc=pdfDoc;
+  const extract=(async()=>{
+    const n=doc.numPages;
+    for(let p=1;p<=n;p++){
+      if(cancelFlag||pdfDoc!==doc) return false;
+      showBanner(true,`文字と罫線を読み取り中… ${p}/${n}ページ`,(p-1)/n*100);
+      showLoading(true,`解析中… ${p}/${n}ページ`,"本文の注番号と脚注を探しています");
+      geoms.push(await FN.extractPageGeom(pdfjsLib, await doc.getPage(p)));
+    }
+    return true;
+  })().catch(e=>{ alert("PDFを読み込めませんでした：\n"+(e&&e.message?e.message:e)); return false; });
+  const ok=await askConditions(spreadLike);
+  if(!ok){ resetAll(false); return; }
+  const done=await extract;
+  showBanner(false); showLoading(false);
+  if(!done || pdfDoc!==doc) return;
+  recompute(true);
+}
+
+/* ---------- 読み込み時の条件確認 ----------
+   本や雑誌ごとに決まりが違う「注本文の位置として認める範囲」と、見開きPDFのときの綴じ方向を、
+   照合の前に必ず選んでもらう（前回の選択を初期値にする） */
+function askConditions(spreadLike){
+  return new Promise(resolve=>{
+    const m=$("#condModal");
+    let picked=null; try{ picked=localStorage.getItem('footnote-kenpan-confirmed')?OPTS.nextPage:null; }catch(e){}
+    let bind=OPTS.binding;
+    $("#cmFile").textContent=fbFileName;
+    $("#cmKind").innerHTML = spreadLike
+      ? '見開きのPDFです。<b>左右のページに分けて</b>調べます。'
+      : '単ページのPDFです。見開きの組み合わせは<b>ノンブル</b>（偶数と次の奇数）で判断します。';
+    $("#cmBindRow").classList.toggle('hidden', !spreadLike);
+    const paint=()=>{
+      m.querySelectorAll('[data-np]').forEach(b=>b.classList.toggle('on', b.dataset.np===picked));
+      m.querySelectorAll('[data-bind]').forEach(b=>b.classList.toggle('on', b.dataset.bind===bind));
+      $("#cmGo").disabled=!picked;
+      $("#cmHint").textContent=picked?'':'「注本文の位置として認める範囲」を選んでください';
+    };
+    m.querySelectorAll('[data-np]').forEach(b=>b.onclick=()=>{ picked=b.dataset.np; paint(); });
+    m.querySelectorAll('[data-bind]').forEach(b=>b.onclick=()=>{ bind=b.dataset.bind; paint(); });
+    const close=(ok)=>{
+      m.classList.remove('show'); document.removeEventListener('keydown',key);
+      if(ok){
+        OPTS.nextPage=picked; if(spreadLike) OPTS.binding=bind;
+        try{ localStorage.setItem('footnote-kenpan-opts', JSON.stringify(OPTS)); localStorage.setItem('footnote-kenpan-confirmed','1'); }catch(e){}
+        document.querySelectorAll('.opt-drawer .seg').forEach(seg=>seg.querySelectorAll('button').forEach(x=>x.classList.toggle('on',OPTS[seg.dataset.opt]===x.dataset.v)));
+      }
+      resolve(ok);
+    };
+    const key=e=>{ if(e.key==='Enter' && picked){ e.preventDefault(); close(true); } if(e.key==='Escape'){ e.preventDefault(); close(false); } };
+    $("#cmGo").onclick=()=>close(true);
+    $("#cmCancel").onclick=()=>close(false);
+    document.addEventListener('keydown',key);
+    paint(); m.classList.add('show');
+  });
+}
+function recompute(first){
+  R=FN.run(geoms, optsForCore());
+  list=R.pages.filter(p=>!p.blank);
+  buildIssues();
+  renderList();
+  $("#btnCsv").disabled=!R.refs.length && !R.notes.length;
+  if(!list.length){ renderEmptyDoc(); return; }
+  let idx = first ? Math.max(0,list.findIndex(p=>p.status==='NG')) : Math.min(Math.max(selected,0), list.length-1);
+  if(first && list[idx] && list[idx].status!=='NG'){ const k=list.findIndex(p=>p.status); idx=k>=0?k:0; }
+  selectPage(idx, !first);
+}
+function renderEmptyDoc(){
+  const textless=geoms.every(g=>!g.items.length);
+  const vertical=geoms.some(g=>g.vertical);
+  $("#tiles").innerHTML="";
+  $("#pageList").innerHTML=""; $("#issPill").innerHTML=""; $("#issueList").innerHTML=`<div class="cards"><div class="card WARN"><div class="h">照合できる文字がありません</div><div class="note">${
+    textless?"PDFに文字情報がありません（アウトライン化・画像化されている可能性があります）。文字が生きているPDFで照合してください。":
+    vertical?"縦組みのPDFのようです。現在は横組みの脚注にのみ対応しています。":"本文と注を見つけられませんでした。"}</div></div></div>`;
+}
+
+/* ---------- 指摘一覧 ---------- */
+let issues=[];
+function buildIssues(){
+  issues=[];
+  for(const r of R.refs) if(r.status!=='OK') issues.push({kind:'ref', o:r, status:r.status, pg:r.pg, n:r.n, msg:r.msg});
+  for(const n of R.notes) if(n.status==='WARN') issues.push({kind:'note', o:n, status:'WARN', pg:n.pg, n:n.n, msg:n.msg});
+  for(const p of list) if(p.res.ruleMissing && p.res.area){
+    const a=p.res.area;
+    const o={kind:'rule', pg:p, x:a.x0+2, y:a.y0, size:R.bodySize, n:'', status:'NG', msg:'注の罫線がありません（入れ忘れ？）。このページは級数で注の領域を判定しました'};
+    p.res.ruleObj=o;
+    issues.push({kind:'rule', o, status:'NG', pg:p, n:'', msg:o.msg});
+  }
+  const ord=p=>list.indexOf(p);
+  issues.sort((a,b)=>ord(a.pg)-ord(b.pg)||a.o.y-b.o.y);
+}
+
+/* ---------- 一覧 ---------- */
+function renderList(){
+  const el=$("#plist");
+  if(!list.length){ el.innerHTML='<div class="empty-msg">照合できるページがありません</div>'; $("#pcount").textContent=""; return; }
+  $("#pcount").textContent=`${list.length}p`;
+  el.innerHTML="";
+  list.forEach((p,i)=>{
+    const row=document.createElement('div');
+    const rs=p.res.refs, ns=p.res.notes;
+    row.className="prow"+(i===selected?" sel":"")+(p.status?"":" quiet");
+    const range=a=>a.length?(a[0].n===a[a.length-1].n?`${a[0].n}`:`${a[0].n}–${a[a.length-1].n}`):"";
+    const lbl=p.vertical?"縦組み（未対応）":!p.status?"注なし":
+      (p.status==="NG"?"不一致あり":p.status==="WARN"?"要確認":"OK")+(rs.length?`・注番号 ${range(rs)}`:"")+(ns.length?`・脚注 ${range(ns)}`:"");
+    row.innerHTML=`<span class="pno">${esc(LBL(p))}${p.nombre!=null?`<i>${esc(FN.pdfLabel(p))}</i>`:''}</span><span class="dot ${p.status||""}"></span><span class="lbl" title="${esc(lbl)}">${esc(lbl)}</span>`;
+    row.onclick=()=>selectPage(i);
+    el.appendChild(row);
+  });
+  const s=el.children[selected]; if(s) s.scrollIntoView({block:'nearest'});
+}
+
+/* ---------- ページ表示 ---------- */
+async function selectPage(i, keepView, keepAct){
+  if(i<0||i>=list.length) return;
+  if(!keepAct){ act=null; cancelAnimationFrame(blinkRaf); $("#peek").classList.add('hidden'); peekObj=null; }
+  hover=null;
+  selected=i; renderList();
+  const P=list[i];
+  $("#drop").classList.add('hidden'); $("#viewer").classList.remove('hidden');
+  $("#zoomctl").classList.remove('hidden'); document.querySelectorAll('.navgrp').forEach(e=>e.classList.remove('hidden'));
+  const cen=$("#canvaswrap");
+  if(renderedPdfPage!==P.pdfPage || !keepView){
+    const page=await pdfDoc.getPage(P.pdfPage);
+    const base=page.getViewport({scale:1});
+    const avail=Math.max(300,cen.clientWidth-40), availH=Math.max(300,cen.clientHeight-40);
+    const fit=Math.min(avail/base.width, availH/base.height, 3);
+    renderScale=Math.min(fit*RENDER_BOOST, 6);
+    if(renderedPdfPage!==P.pdfPage || Math.abs(baseCssW-base.width*fit)>1){
+      const vp=page.getViewport({scale:renderScale});
+      const cv=$("#pageCanvas"); cv.width=Math.ceil(vp.width); cv.height=Math.ceil(vp.height);
+      const ctx=cv.getContext('2d'); ctx.fillStyle="#fff"; ctx.fillRect(0,0,cv.width,cv.height);
+      await page.render({canvasContext:ctx,viewport:vp}).promise;
+      lastTagKey="";
+      renderedPdfPage=P.pdfPage;
+    }
+    baseCssW=base.width*fit; baseCssH=base.height*fit;
+    if(!keepView){ zoom=1; applyZoom(); centerViewer(); cen.scrollLeft=0; cen.scrollTop=0; }
+    else applyZoom();
+  }
+  drawOverlay();
+  renderResult();
+}
+
+/* ============================================================
+   オーバーレイ：注の領域・罫線・注番号↔脚注の対応線・選択中の点滅
+   ============================================================ */
+let act=null;      // 選択中 {objs:[...], primary, t0}
+let hover=null;    // 結果欄でマウスが乗っている組 [objs]
+const BLINK_MS=1400, BLINK_STEP=200;
+/* 拡大を止めたら、その倍率に見合う解像度でページを描き直す（拡大時に文字がぼやけないように） */
+let sharpT=null, sharpSeq=0;
+function scheduleSharpen(){ clearTimeout(sharpT); sharpT=setTimeout(sharpen,260); }
+async function sharpen(){
+  const P=list[selected]; if(!P||!pdfDoc) return;
+  const cv=$("#pageCanvas"), ptW=cv.width/renderScale, ptH=cv.height/renderScale;
+  const dpr=window.devicePixelRatio||1;
+  const want=Math.min((baseCssW*zoom/ptW)*dpr*1.1, 9000/ptW, 9000/ptH, Math.sqrt(48e6/(ptW*ptH)));
+  if(want <= renderScale*1.15 && !(zoom<=1.05 && renderScale>want*1.6)) return;
+  const seq=++sharpSeq;
+  const page=await pdfDoc.getPage(P.pdfPage), vp=page.getViewport({scale:want});
+  const tmp=document.createElement('canvas'); tmp.width=Math.ceil(vp.width); tmp.height=Math.ceil(vp.height);
+  const tg=tmp.getContext('2d'); tg.fillStyle="#fff"; tg.fillRect(0,0,tmp.width,tmp.height);
+  await page.render({canvasContext:tg,viewport:vp}).promise;
+  if(seq!==sharpSeq || list[selected]!==P) return;
+  cv.width=tmp.width; cv.height=tmp.height; cv.getContext('2d').drawImage(tmp,0,0);
+  renderScale=want; applyZoom(); drawOverlay();
+}
+/* オーバーレイは拡大に合わせて解像度を上げて描き直す（枠や線がぼやけないように） */
+function fitOverlay(){
+  const ov=$("#overlay"), cv=$("#pageCanvas");
+  const dpr=window.devicePixelRatio||1, cssW=baseCssW*zoom, cssH=baseCssH*zoom;
+  let f=Math.min(dpr, 8000/Math.max(1,cssW), 8000/Math.max(1,cssH));
+  const W=Math.max(1,Math.round(cssW*f)), H=Math.max(1,Math.round(cssH*f));
+  if(Math.abs(ov.width-W)>1 || Math.abs(ov.height-H)>1){ ov.width=W; ov.height=H; }
+}
+function ovS(){ const ov=$("#overlay"), cv=$("#pageCanvas"); return ov.width/(cv.width/renderScale); }   // PDF pt → オーバーレイ画素
+function cssPx(){ const ov=$("#overlay"); return ov.width/Math.max(1,baseCssW*zoom); }   // CSS 1px あたりのキャンバス画素
+function rectOf(o){
+  if(o.kind==='rule') return {x:o.x, y:o.y-5, w:Math.min(120,(o.pg.x1-o.x)*0.4), h:6};
+  if(o.lineY!=null){ const p=1.2; return {x:o.x-p, y:o.y-o.size*1.0-p, w:o.w+p*2, h:o.size*1.05+p*2}; }
+  const w=Math.max(String(o.n).length*o.size*0.62, o.size*0.7)+2;
+  return {x:o.x-1, y:o.y-o.size*0.9, w, h:o.size*1.15};
+}
+function C_(){
+  const css=getComputedStyle(document.documentElement);
+  return {NG:css.getPropertyValue('--err').trim(),WARN:css.getPropertyValue('--warn').trim(),OK:css.getPropertyValue('--ok').trim(),acc:css.getPropertyValue('--acc').trim()};
+}
+function drawOverlay(){
+  const P=list[selected]; if(!P) return;
+  const ov=$("#overlay"); fitOverlay();
+  const g=ov.getContext('2d'), s=ovS(), k=cssPx();
+  tagQ=[];
+  g.clearRect(0,0,ov.width,ov.height);
+  const C=C_();
+  const halves=R.pages.filter(q=>q.pdfPage===P.pdfPage);
+  for(const p of halves){
+    if(p===P || P.side==='') continue;
+    g.fillStyle="rgba(110,120,100,.22)"; g.fillRect(p.x0*s,0,(p.x1-p.x0)*s,ov.height);
+  }
+  const hl=new Set([...(hover||[]), ...(act?act.objs:[])]);
+  for(const p of halves.filter(q=>!q.blank)){
+    const dim=(p!==P);
+    g.globalAlpha=dim?.4:1;
+    const a=p.res.area;
+    if(a){
+      const x1=Math.min(p.x1, Math.max(...a.lines.map(L=>L.x1))+4);
+      g.fillStyle=hexA(C.acc,.10); g.strokeStyle=hexA(C.acc,.7); g.lineWidth=k; g.setLineDash([5*k,4*k]);
+      const top=(a.y0-1)*s, h=(a.y1-a.y0+4)*s;
+      g.fillRect(a.x0*s, top, (x1-a.x0)*s, h); g.strokeRect(a.x0*s, top, (x1-a.x0)*s, h); g.setLineDash([]);
+      if(p.res.ruleMissing){
+        const rr=rectOf(p.res.ruleObj||{kind:'rule',pg:p,x:a.x0+2,y:a.y0});
+        g.strokeStyle=C.NG; g.lineWidth=2.5*k; g.setLineDash([7*k,5*k]);
+        g.beginPath(); g.moveTo(rr.x*s,(rr.y+rr.h-1)*s); g.lineTo((rr.x+rr.w)*s,(rr.y+rr.h-1)*s); g.stroke(); g.setLineDash([]);
+        tag(g,'✕ 罫線なし',rr,C.NG,['right','above','left']);
+      }
+      if(p.res.rule){ g.strokeStyle=C.acc; g.lineWidth=2.5*k; g.beginPath(); g.moveTo(p.res.rule.x0*s,p.res.rule.y*s); g.lineTo(p.res.rule.x1*s,p.res.rule.y*s); g.stroke(); }
+    }
+    // 対応線（同じPDFページ内）：本文の注番号 → 脚注の番号
+    for(const r of p.res.refs){
+      if(!r.note || r.note.pg.pdfPage!==P.pdfPage) continue;
+      const on=hl.has(r)||hl.has(r.note);
+      link(g, r, r.note, C[r.status]||C.OK, s, k, on);
+    }
+    // 打ち間違いの疑い：対応の取れない注番号 ⇢ 近くの番号の合わない脚注（赤の点線）
+    for(const r of p.res.refs){
+      if(!r.suspect || r.suspect.pg.pdfPage!==P.pdfPage) continue;
+      link(g, r, r.suspect, C.NG, s, k, hl.has(r)||hl.has(r.suspect));
+    }
+    for(const r of p.res.refs) markRef(g,r,C,s,k,P);
+    for(const n of p.res.notes) markNote(g,n,C,s,k,P);
+    g.globalAlpha=1;
+  }
+  if(act) drawActive(g,C,s,k,P);
+  const boxes=[];
+  for(const p of halves.filter(q=>!q.blank)){ for(const o of [...p.res.refs, ...p.res.notes]) boxes.push(rectOf(o)); }
+  flushTags(boxes);
+}
+/* 注番号から脚注の番号へ、上から回り込む曲線で結ぶ */
+function linkGeom(r, n, s, k){
+  const a=rectOf(r), b=rectOf(n);
+  const x0=(a.x+a.w/2)*s, y0=(a.y+a.h)*s, x1=b.x*s, y1=(b.y+b.h/2)*s;
+  const lift=Math.min(Math.abs(y1-y0)*0.5, 60*k);
+  return {x0,y0,x1,y1,c1x:x0,c1y:y0+lift,c2x:x1-40*k,c2y:y1};
+}
+function link(g, r, n, col, s, k, strong){
+  const {x0,y0,x1,y1}=linkGeom(r,n,s,k);
+  const lift=Math.min(Math.abs(y1-y0)*0.5, 60*k);
+  g.save();
+  g.strokeStyle=hexA(col, strong?.95:.55); g.lineWidth=(strong?3:1.6)*k;
+  if(!strong) g.setLineDash([6*k,4*k]);
+  g.beginPath(); g.moveTo(x0,y0);
+  g.bezierCurveTo(x0, y0+lift, x1-40*k, y1, x1, y1); g.stroke(); g.setLineDash([]);
+  // 矢じり
+  const ah=6*k; g.fillStyle=hexA(col, strong?.95:.7);
+  g.beginPath(); g.moveTo(x1,y1); g.lineTo(x1-ah*1.4,y1-ah*.7); g.lineTo(x1-ah*1.4,y1+ah*.7); g.closePath(); g.fill();
+  g.beginPath(); g.arc(x0,y0,2.2*k,0,Math.PI*2); g.fill();
+  g.restore();
+}
+function markRef(g,r,C,s,k,P){
+  const col=C[r.status]||C.OK, R0=rectOf(r);
+  const x=R0.x*s, y=R0.y*s, w=R0.w*s, h=R0.h*s;
+  g.fillStyle=hexA(col,.22); g.fillRect(x,y,w,h);
+  g.strokeStyle=col; g.lineWidth=1.6*k; g.strokeRect(x,y,w,h);
+  if(r.status!=='OK') tag(g,(r.status==='NG'?'✕ 注':'△ 注')+r.n, R0, col, ['above','aboveR','aboveL','right','below']);
+  else if(r.note && r.note.pg.pdfPage!==P.pdfPage) tag(g,'→ '+LBL(r.note.pg)+' 注'+r.n, R0, col, ['right','aboveR','below']);
+  else if(r.note && r.note.pg!==r.pg) tag(g,'→次頁', R0, col, ['right','aboveR','below']);
+}
+function markNote(g,n,C,s,k,P){
+  const col=C[n.status]||C.OK, R0=rectOf(n);
+  const x=R0.x*s, y=R0.y*s, w=R0.w*s, h=R0.h*s;
+  g.fillStyle=hexA(col,.18); g.fillRect(x,y,w,h);
+  g.strokeStyle=col; g.lineWidth=1.6*k; g.strokeRect(x,y,w,h);
+  if(n.status==='WARN') tag(g,'△ 本文側の注番号なし', R0, col, ['left','above','aboveL','below']);
+  else if(n.ref && n.ref.pg.pdfPage!==P.pdfPage) tag(g,'← '+LBL(n.ref.pg)+' 注'+n.n, R0, col, ['left','above','below']);
+}
+/* ラベルは画像に描かず、HTMLの文字として重ねる（どの倍率でもくっきり）。
+   置き場所は候補順に試し、注番号・脚注の枠や他のラベルに重ならない所を選ぶ */
+let tagQ=[], lastTagKey="";
+function tag(g,text,rect,col,prefs){ tagQ.push({text, rect, col, prefs, dim: g.globalAlpha<1}); }
+function flushTags(boxes){
+  const layer=$("#tagLayer"); if(!layer) return;
+  const cv=$("#pageCanvas"), kk=(baseCssW*zoom)/(cv.width/renderScale);   // PDF pt → CSS px
+  const fs=Math.round(Math.max(12, Math.min(18, 12*Math.pow(zoom,0.3))));
+  const key=fs+'|'+kk.toFixed(3)+'|'+tagQ.map(t=>t.text+t.rect.x.toFixed(1)+t.rect.y.toFixed(1)+t.col+t.dim).join(';');
+  if(key===lastTagKey){ tagQ=[]; return; }
+  lastTagKey=key;
+  layer.innerHTML="";
+  const placed=[], avoid=(boxes||[]).map(b=>({x:b.x*kk-2, y:b.y*kk-2, w:b.w*kk+4, h:b.h*kk+4}));
+  const meas=document.createElement('canvas').getContext('2d'); meas.font=`700 ${fs}px "Zen Kaku Gothic New",sans-serif`;
+  const hit=(a,b)=>a.x<b.x+b.w && b.x<a.x+a.w && a.y<b.y+b.h && b.y<a.y+a.h;
+  const gap=Math.round(fs*0.45);
+  for(const t of tagQ){
+    const w=Math.ceil(meas.measureText(t.text).width)+fs*0.9, h=Math.round(fs*1.6);
+    const r={x:t.rect.x*kk, y:t.rect.y*kk, w:t.rect.w*kk, h:t.rect.h*kk};
+    const pos={
+      above:  {x:r.x+r.w/2-w/2, y:r.y-h-gap},
+      aboveR: {x:r.x+r.w+gap*0.5, y:r.y-h-gap*0.6},
+      aboveL: {x:r.x-w-gap*0.5, y:r.y-h-gap*0.6},
+      right:  {x:r.x+r.w+gap, y:r.y+r.h/2-h/2},
+      left:   {x:r.x-w-gap, y:r.y+r.h/2-h/2},
+      below:  {x:r.x+r.w/2-w/2, y:r.y+r.h+gap}
+    };
+    let pick=null;
+    for(const pf of [...t.prefs,'above','right','left','below']){
+      const c={x:pos[pf].x, y:pos[pf].y, w, h};
+      if(avoid.some(b=>hit(c,b)) || placed.some(b=>hit(c,b))) continue;
+      pick=c; break;
+    }
+    if(!pick){
+      // どこも重なる場合は、上へずらして空きを探す
+      let c={x:pos[t.prefs[0]].x, y:pos[t.prefs[0]].y, w, h};
+      for(let i=0;i<6 && (placed.some(b=>hit(c,b))||avoid.some(b=>hit(c,b)));i++) c.y-=h+2;
+      pick=c;
+    }
+    placed.push(pick);
+    const el=document.createElement('div');
+    el.className='otag'+(t.dim?' dim':''); el.textContent=t.text;
+    el.style.cssText=`left:${pick.x}px;top:${pick.y}px;font-size:${fs}px;height:${h}px;line-height:${h}px;background:${t.col}`;
+    layer.appendChild(el);
+  }
+  tagQ=[];
+}
+/* 選択中の組：黒縁＋状態色の二重枠。選んだ直後は約1.4秒点滅し、外から縮む囲みで位置を示す */
+function drawActive(g,C,s,k,P){
+  const el=performance.now()-act.t0, blinking=el<BLINK_MS;
+  const on=!blinking || Math.floor(el/BLINK_STEP)%2===0;
+  for(const o of act.objs){
+    if(!o || !o.pg || o.pg.pdfPage!==P.pdfPage) continue;
+    const col=C[o.status]||C.acc, R0=rectOf(o);
+    let x=R0.x*s, y=R0.y*s, w=R0.w*s, h=R0.h*s;
+    const MIN=22*k; if(w<MIN){ x-=(MIN-w)/2; w=MIN; } if(h<MIN){ y-=(MIN-h)/2; h=MIN; }
+    const pad=3*k; x-=pad; y-=pad; w+=pad*2; h+=pad*2;
+    g.save();
+    if(blinking && o===act.primary){
+      const tr=Math.min(1, el/(BLINK_MS*0.5));
+      if(tr<1){
+        const e=1-Math.pow(1-tr,3), Rr=Math.max(g.canvas.width,g.canvas.height)*0.3*(1-e);
+        g.globalAlpha=0.9*(1-tr)+0.1;
+        g.lineWidth=5*k; g.strokeStyle="#000"; g.strokeRect(x-Rr,y-Rr,w+Rr*2,h+Rr*2);
+        g.lineWidth=2.5*k; g.strokeStyle=col; g.strokeRect(x-Rr,y-Rr,w+Rr*2,h+Rr*2);
+        g.globalAlpha=1;
+      }
+    }
+    if(blinking && on){ g.fillStyle=hexA(col,.35); g.fillRect(x,y,w,h); }
+    const th=(blinking&&on)?1.6:1;
+    g.lineWidth=5*k*th; g.strokeStyle="#000"; g.strokeRect(x,y,w,h);
+    g.lineWidth=2.5*k*th; g.strokeStyle=(blinking&&!on)?"#fff":col; g.strokeRect(x,y,w,h);
+    g.restore();
+  }
+}
+let blinkRaf=0;
+function startBlink(){
+  cancelAnimationFrame(blinkRaf);
+  const tick=()=>{ if(!act) return; drawOverlay(); if(performance.now()-act.t0<BLINK_MS) blinkRaf=requestAnimationFrame(tick); else drawOverlay(); };
+  blinkRaf=requestAnimationFrame(tick);
+}
+function hexA(c,a){
+  c=(c||"").trim();
+  if(/^#([0-9a-f]{6})$/i.test(c)){ const n=parseInt(c.slice(1),16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; }
+  return c;
+}
+
+/* ---------- 結果描画 ---------- */
+let rowObjs=[];   // 結果欄の各行 → {primary, objs}
+function pairOf(o){ return o.lineY!=null ? [o, o.note||o.suspect].filter(Boolean) : [o, o.ref||o.suspectOf].filter(Boolean); }
+function renderResult(){
+  const P=list[selected];
+  const counts={NG:0,WARN:0,OK:0};
+  for(const it of issues) counts[it.status]++;
+  for(const r of R.refs) if(r.status==='OK') counts.OK++;
+  const ai=act?issues.findIndex(x=>x.o===act.primary):-1;
+  const pos=st=>{ if(ai<0||issues[ai].status!==st) return ''; const idx=issues.map((x,i)=>x.status===st?i:-1).filter(i=>i>=0); return `${idx.indexOf(ai)+1}/${idx.length}`; };
+  const tl=(st,label)=>{ const n=counts[st];
+    return `<div class="tile ${st}${n?' jump':''}"${n?` onclick="jumpTo('${st}')" title="押すたびに次の${label}へ移動"`:''}><b>${n}</b><span>${label}</span>${n?`<em class="tnext">${pos(st)||'最初へ'} ▶</em>`:''}</div>`; };
+  $("#tiles").innerHTML=tl('NG','不一致')+tl('WARN','要確認')+`
+    <div class="tile OK"><b>${counts.OK}</b><span>対応OK</span></div>`;
+  fbIssues=[]; rowObjs=[];
+  // ---- 文書全体の指摘（上段・独立スクロール）
+  let ih="";
+  if(issues.length){
+    const ng=issues.some(x=>x.status==='NG');
+    $("#issPill").innerHTML=`<span class="hcount">全 ${issues.length} 件</span>`;
+    issues.forEach(it=>{
+      const pl=`<span class="plabel">${esc(LBL(it.pg))}${it.pg.nombre!=null?`<i>${esc(FN.pdfLabel(it.pg))}</i>`:''}</span>`;
+      ih+=chkRow(it.status, it.kind==='rule'?`${pl}罫線なし`:`${pl}注 <span class="num">${it.n}</span>${it.kind==='note'?'（脚注）':''}`, it.msg, it.o, it, true); });
+  }else if(R.refs.length){
+    $("#issPill").innerHTML=`<span class="hstat OK">● 指摘なし</span>`;
+    ih=`<div class="note">本文の注番号 ${R.refs.length}件すべてが、${OPTS.nextPage==='1'?'同じページか次のページ':OPTS.nextPage==='spread'?'同じ見開きの中':'同じページ'}の脚注に入っています。</div>`;
+  }else{
+    $("#issPill").innerHTML="";
+    ih=`<div class="note">本文の注番号（上付きの小さい数字）が見つかりませんでした。上付きでない場合は、詳細設定の「本文の注番号」を「小さい数字すべて」にして試してください。文字がアウトライン化されたPDFは照合できません。</div>`;
+  }
+  $("#issueList").innerHTML=ih;
+  // ---- 表示中のページの注（下段・独立スクロール）
+  let ph="";
+  if(P){
+    const st=P.status||'';
+    $("#pageHd").innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M9 17h7" stroke-linecap="round"/></svg><span>表示中のページ <b class="pgname">${esc(LBL(P))}</b>${P.nombre!=null?`<i class="pdfl">${esc(FN.pdfLabel(P))}${P.nombreInferred?'・ノンブル推定':''}</i>`:''}</span><span class="sp" style="flex:1"></span>${st?`<span class="hstat ${st}">● ${{NG:'不一致あり',WARN:'要確認あり',OK:'OK'}[st]}</span>`:''}`;
+    const how=P.res.method==='rule'?'罫線から下を注の領域として判定':P.res.method==='size'?(P.res.ruleMissing?'<span style="color:var(--err);font-weight:700">✕ 罫線なし</span>（入れ忘れの可能性）。級数で注の領域を判定':'罫線がないため、本文より小さい級数のまとまりを注の領域として判定'):'注の領域なし';
+    ph+=`<div class="kv${P.res.ruleMissing?' bad':''}"><div class="k">注の領域</div><div class="v" style="font-family:var(--ui)">${how}</div></div>`;
+    if(!P.res.refs.length && !P.res.notes.length) ph+=`<div class="note">このページに注番号・脚注はありません。</div>`;
+    P.res.refs.forEach(r=>{
+      const where = r.where==='same'?'同じページの脚注':r.where==='next'?`次のページ（${LBL(r.note.pg)}）の脚注・最終行の注番号`:'';
+      const d = r.status==='OK' ? `→ ${where}` : r.msg;
+      ph+=chkRow(r.status, `本文の注番号 <span class="num">${r.n}</span>`, d, r, {kind:'ref',o:r,pg:P,n:r.n,msg:d,status:r.status});
+    });
+    P.res.notes.forEach(n=>{
+      const d = n.status==='WARN' ? n.msg : `← ${n.ref?LBL(n.ref.pg)+' の注番号':'対応あり'}　${n.str}`;
+      ph+=chkRow(n.status, `脚注 <span class="num">${n.n}</span>`, d, n, {kind:'note',o:n,pg:P,n:n.n,msg:d,status:n.status});
+    });
+  }
+  $("#pageList").innerHTML=ph;
+  updateNav();
+}
+function chkRow(st, title, detail, o, iss, global){
+  const mk=st==='OK'?'✓':st==='WARN'?'△':'✕';
+  const ri=rowObjs.length; rowObjs.push({primary:o, objs:pairOf(o)});
+  const partner=o.lineY!=null?o.note:o.ref;
+  let jump="";
+  if(partner && partner.pg!==o.pg) jump=`<button class="jumpto" title="対応する${o.lineY!=null?'脚注':'本文の注番号'}のページへ" onclick="event.stopPropagation();activateObj(rowObjs[${ri}].objs[1])">${o.lineY!=null?'→':'←'} ${esc(LBL(partner.pg))}</button>`;
+  let fb="";
+  if(st!=='OK'){
+    const fi=fbIssues.length; fbIssues.push(iss);
+    fb=`<button class="issfb" title="この判定は誤検知だと報告する" onclick="event.stopPropagation();fbFromIssue(${fi})">👎 誤検知?</button>`;
+  }
+  const isAct = act && act.objs.includes(o);
+  return `<div class="chk ${st}${isAct?' act':''}" data-ri="${ri}"${global?' data-g="1"':''} onclick="activateRow(${ri})" onmouseenter="hoverRow(${ri})" onmouseleave="hoverRow(-1)"><span class="mark">${mk}</span><span class="body"><span class="t">${title}</span><span class="d">${esc(detail)}</span></span>${jump}${fb}</div>`;
+}
+function hoverRow(ri){
+  const r=rowObjs[ri]; const nh = r ? r.objs : null;
+  if(hover===nh) return; hover=nh; if(selected>=0) drawOverlay();
+}
+function activateRow(ri){ const r=rowObjs[ri]; if(r) activateObj(r.primary); }
+/* その注番号（脚注）のあるページへ移り、組を点滅させる */
+async function activateObj(o, noScroll){
+  if(!o) return;
+  act={objs:pairOf(o), primary:o, t0:performance.now()};
+  const i=list.indexOf(o.pg);
+  if(i!==selected) await selectPage(i,true,true); else renderResult();
+  act.t0=performance.now();
+  if(!noScroll) scrollToObj(o);
+  updatePeek();
+  startBlink();
+  markActiveRows();
+  document.querySelectorAll('#pageList .chk.act, #issueList .chk.act').forEach(t=>t.scrollIntoView({block:'nearest',behavior:'smooth'}));
+  const ii=issues.findIndex(x=>x.o===o); if(ii>=0) curIssue=ii;
+  updateNav();
+}
+function markActiveRows(){
+  document.querySelectorAll('.right .chk').forEach(el=>{
+    const r=rowObjs[+el.dataset.ri]; el.classList.toggle('act', !!(act && r && act.objs.includes(r.primary)));
+  });
+}
+function scrollToObj(o){
+  const cen=$("#canvaswrap"), cv=$("#pageCanvas");
+  if(zoom<1.8){ zoom=2.4; applyZoom(); }
+  const r=cv.getBoundingClientRect(), cr=cen.getBoundingClientRect();
+  const k=baseCssW*zoom/(cv.width/renderScale);
+  const px=r.left+o.x*k, py=r.top+o.y*k;
+  cen.scrollLeft+=px-(cr.left+cr.width/2); cen.scrollTop+=py-(cr.top+cr.height/2);
+}
+let curIssue=-1;
+/* タイルを押すたびに、その判定の次の指摘へ（最後まで行ったら最初に戻る） */
+function jumpTo(st){
+  const idx=issues.map((x,i)=>x.status===st?i:-1).filter(i=>i>=0);
+  if(!idx.length) return;
+  const cur=act?issues.findIndex(x=>x.o===act.primary):-1;
+  const nx=idx.find(i=>i>cur);
+  gotoIssue(nx!=null?nx:idx[0]);
+}
+function gotoIssue(ix){
+  if(!issues.length) return;
+  ix=(ix+issues.length)%issues.length; curIssue=ix;
+  activateObj(issues[ix].o).then(()=>{
+    const t=[...document.querySelectorAll('#issueList .chk')][ix];
+    if(t){ t.scrollIntoView({block:'nearest',behavior:'smooth'}); t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash'); }
+  });
+}
+/* 今のページより後ろ（前）の最初の指摘 */
+function stepIssue(dir){
+  if(!issues.length) return;
+  if(act && issues.findIndex(x=>x.o===act.primary)>=0) return gotoIssue(issues.findIndex(x=>x.o===act.primary)+dir);
+  const pos=i=>list.indexOf(issues[i].pg);
+  if(dir>0){ const k=issues.findIndex((_,i)=>pos(i)>=selected); gotoIssue(k>=0?k:0); }
+  else { let k=-1; issues.forEach((_,i)=>{ if(pos(i)<=selected) k=i; }); gotoIssue(k>=0?k:issues.length-1); }
+}
+function updateNav(){
+  const P=list[selected];
+  $("#pvLabel").textContent=P?LBL(P):"—";
+  $("#pgInput").value=selected+1; $("#pgInput").max=list.length; $("#pvTotal").textContent=`/ ${list.length}`;
+  $("#pFirst").disabled=$("#pPrev").disabled=selected<=0; $("#pNext").disabled=$("#pLast").disabled=selected>=list.length-1;
+  const ai=act?issues.findIndex(x=>x.o===act.primary):-1;
+  $("#issCnt").textContent=issues.length?`${ai>=0?ai+1:'–'} / ${issues.length}`:'指摘なし';
+  $("#issnav").classList.toggle('none',!issues.length);
+  $("#issPrev").disabled=$("#issNext").disabled=!issues.length;
+}
+$("#pFirst").onclick=()=>selectPage(0);
+$("#pPrev").onclick=()=>selectPage(Math.max(0,selected-1));
+$("#pNext").onclick=()=>selectPage(Math.min(list.length-1,selected+1));
+$("#pLast").onclick=()=>selectPage(list.length-1);
+$("#issPrev").onclick=()=>stepIssue(-1);
+$("#pgInput").addEventListener('keydown',e=>{ if(e.key==='Enter') $("#pgInput").blur(); });
+$("#pgInput").onchange=()=>{ const v=parseInt($("#pgInput").value,10); if(!isNaN(v)) selectPage(Math.max(0,Math.min(list.length-1,v-1))); else updateNav(); };
+$("#issNext").onclick=()=>stepIssue(1);
+window.gotoIssue=gotoIssue; window.activateRow=activateRow; window.activateObj=activateObj; window.hoverRow=hoverRow; window.jumpTo=jumpTo; 
+
+/* ---------- 別ページの対応先を小窓で見せる ---------- */
+const peekCache=new Map();   // pdfPage → {cv, scale}
+async function pdfPageImage(n){
+  if(peekCache.has(n)) return peekCache.get(n);
+  const page=await pdfDoc.getPage(n), scale=2.5, vp=page.getViewport({scale});
+  const cv=document.createElement('canvas'); cv.width=Math.ceil(vp.width); cv.height=Math.ceil(vp.height);
+  const g=cv.getContext('2d'); g.fillStyle="#fff"; g.fillRect(0,0,cv.width,cv.height);
+  await page.render({canvasContext:g,viewport:vp}).promise;
+  const v={cv,scale}; peekCache.set(n,v);
+  if(peekCache.size>6) peekCache.delete(peekCache.keys().next().value);
+  return v;
+}
+let peekObj=null, peekSeq=0;
+async function updatePeek(){
+  const P=list[selected], el=$("#peek");
+  const o=act && act.objs.find(x=>x!==act.primary && x.pg && P && x.pg.pdfPage!==P.pdfPage);
+  if(!o){ el.classList.add('hidden'); peekObj=null; return; }
+  if(peekObj===o && !el.classList.contains('hidden')){ positionPeek(); return; }
+  peekObj=o; const seq=++peekSeq;
+  const {cv,scale}=await pdfPageImage(o.pg.pdfPage);
+  if(seq!==peekSeq) return;
+  // 切り出し：対応先の行を中心に、版面の幅 × 上下に十分な行数
+  const pg=o.pg, isNote=o.lineY==null;
+  const xsAll=pg.items.map(t=>t.x), xeAll=pg.items.map(t=>t.x+t.w);
+  const tx0=xsAll.length?Math.min(...xsAll):pg.x0, tx1=xeAll.length?Math.max(...xeAll):pg.x1;
+  const x0=Math.max(pg.x0, tx0-8), x1=Math.min(pg.x1, tx1+8);
+  const bs=R.bodySize||10;
+  const y0=Math.max(0, o.y-bs*(isNote?9:7)), y1=Math.min(pg.H, o.y+bs*(isNote?6:7));
+  const pc=$("#peekCanvas"), W=Math.round((x1-x0)*scale), H=Math.round((y1-y0)*scale);
+  pc.width=W; pc.height=H;
+  const g=pc.getContext('2d'); g.fillStyle="#fff"; g.fillRect(0,0,W,H); g.drawImage(cv,x0*scale,y0*scale,W,H,0,0,W,H);
+  const C=C_(), col=C[act.primary.status]||C.OK, b=rectOf(o);
+  const bx=(b.x-x0-2.5)*scale, by=(b.y-y0-2.5)*scale, bw=(b.w+5)*scale, bh=(b.h+5)*scale;
+  g.fillStyle=hexA(col,.22); g.fillRect(bx,by,bw,bh);
+  g.lineWidth=7; g.strokeStyle="#000"; g.strokeRect(bx,by,bw,bh);
+  g.lineWidth=3.5; g.strokeStyle=col; g.strokeRect(bx,by,bw,bh);
+  $("#peekTitle").innerHTML=`${isNote?'脚注':'本文の注番号'} <b>${esc(o.n)}</b> は <b>${esc(LBL(o.pg))}</b>${o.pg.nombre!=null?`<i class="pdfl">${esc(FN.pdfLabel(o.pg))}</i>`:''} にあります`;
+  el.style.setProperty('--peekc', col);
+  el.classList.remove('hidden');
+  positionPeek();
+}
+/* 小窓は、選んだ番号のすぐ横に出す（右に入らなければ左）。スクロール・拡大にも追従 */
+function positionPeek(){
+  const el=$("#peek"); if(el.classList.contains('hidden')||!act) return;
+  const o=act.primary, cen=$("#canvaswrap"), host=$(".center"), cv=$("#pageCanvas");
+  const hr=host.getBoundingClientRect(), cr=cv.getBoundingClientRect(), wr=cen.getBoundingClientRect();
+  const k=cr.width/(cv.width/renderScale), b=rectOf(o);
+  const ox=cr.left+(b.x+b.w)*k-hr.left, oxL=cr.left+b.x*k-hr.left, oy=cr.top+(b.y+b.h/2)*k-hr.top;
+  const W=Math.min(680, Math.max(380, wr.width*0.62));
+  el.style.width=W+'px';
+  const H=el.offsetHeight||300;
+  let left=ox+26, side='L';
+  if(left+W > wr.right-hr.left-10){ left=oxL-26-W; side='R'; }
+  left=Math.max(8, Math.min(left, wr.right-hr.left-W-8));
+  let top=oy-H/2; top=Math.max(wr.top-hr.top+8, Math.min(top, wr.bottom-hr.top-H-8));
+  el.style.left=left+'px'; el.style.top=top+'px';
+  // 吹き出しの矢印：番号の高さに合わせる
+  const ay=Math.max(16, Math.min(H-16, oy-top));
+  el.dataset.side=side; el.style.setProperty('--ay', ay+'px');
+  const onScreen = oy>wr.top-hr.top && oy<wr.bottom-hr.top;
+  el.classList.toggle('noarrow', !onScreen);
+}
+$("#peekClose").onclick=()=>{ $("#peek").classList.add('hidden'); };
+$("#peekGo").onclick=()=>{ if(peekObj) activateObj(peekObj); };
+/* 判定条件（見たいときだけ開く） */
+$("#condBtn").onclick=()=>{ const p=$("#condPanel"), open=p.classList.contains('hidden');
+  p.classList.toggle('hidden',!open); $("#condBtn").setAttribute('aria-expanded',open?'true':'false'); };
+
+/* ---------- ズーム・パン（ホイールだけで拡大縮小、左・上にも戻れる） ---------- */
+function applyZoom(){
+  const w=Math.round(baseCssW*zoom), h=Math.round(baseCssH*zoom);
+  for(const c of [$("#pageCanvas"),$("#overlay")]){ c.style.width=w+'px'; c.style.height=h+'px'; }
+  $("#zoomhint").textContent=Math.round(zoom*100)+'%';
+  centerViewer();
+  if(selected>=0 && R && !(act && performance.now()-act.t0<BLINK_MS)) drawOverlay();
+  if(typeof positionPeek==='function') positionPeek();
+  scheduleSharpen();
+}
+/* flexの中央寄せはスクロールが左・上に戻れなくなるため使わず、余白で中央に見せる */
+function centerViewer(){
+  const cen=$("#canvaswrap"), vw=$("#viewer");
+  const w=baseCssW*zoom, h=baseCssH*zoom;
+  const mx=Math.max(18,(cen.clientWidth-w)/2), my=Math.max(18,(cen.clientHeight-h)/2);
+  vw.style.margin=`${my}px ${mx}px`;
+}
+function zoomAt(factor, clientX, clientY){
+  const cen=$("#canvaswrap"), cv=$("#pageCanvas");
+  const old=zoom; zoom=Math.min(ZMAX,Math.max(ZMIN,zoom*factor)); if(zoom===old) return;
+  const r=cv.getBoundingClientRect();
+  const dx=clientX-r.left, dy=clientY-r.top, ratio=zoom/old;
+  const oldML=parseFloat($("#viewer").style.marginLeft)||0, oldMT=parseFloat($("#viewer").style.marginTop)||0;
+  applyZoom();
+  const newML=parseFloat($("#viewer").style.marginLeft)||0, newMT=parseFloat($("#viewer").style.marginTop)||0;
+  cen.scrollLeft+=dx*(ratio-1)+(newML-oldML);
+  cen.scrollTop +=dy*(ratio-1)+(newMT-oldMT);
+}
+$("#zIn").onclick=()=>{ const cr=$("#canvaswrap").getBoundingClientRect(); zoomAt(1.25,cr.left+cr.width/2,cr.top+cr.height/2); };
+$("#zOut").onclick=()=>{ const cr=$("#canvaswrap").getBoundingClientRect(); zoomAt(1/1.25,cr.left+cr.width/2,cr.top+cr.height/2); };
+$("#zFit").onclick=()=>{ zoom=1; applyZoom(); const c=$("#canvaswrap"); c.scrollLeft=0; c.scrollTop=0; };
+const cen=$("#canvaswrap");
+cen.addEventListener('scroll',()=>positionPeek());
+cen.addEventListener('wheel',e=>{
+  if($("#viewer").classList.contains('hidden')) return;
+  e.preventDefault();
+  zoomAt(e.deltaY<0?1.12:1/1.12, e.clientX, e.clientY);
+},{passive:false});
+let panning=false, panX=0, panY=0, panSL=0, panST=0;
+cen.addEventListener('mousedown',e=>{
+  if($("#viewer").classList.contains('hidden')||e.button!==0) return;
+  if(e.target.closest('input,button,a,textarea')) return;
+  panning=true; panMoved=false; panX=e.clientX; panY=e.clientY; panSL=cen.scrollLeft; panST=cen.scrollTop;
+  cen.classList.add('grabbing'); e.preventDefault();
+});
+let panMoved=false;
+window.addEventListener('mousemove',e=>{
+  if(!panning){ hoverCursor(e); return; }
+  if(Math.abs(e.clientX-panX)+Math.abs(e.clientY-panY)>4) panMoved=true;
+  cen.scrollLeft=panSL-(e.clientX-panX); cen.scrollTop=panST-(e.clientY-panY);
+});
+window.addEventListener('mouseup',e=>{
+  if(!panning) return;
+  panning=false; cen.classList.remove('grabbing');
+  if(!panMoved) previewClick(e);     // 動かさずに離した＝クリック
+});
+
+/* ---------- プレビューのクリック ----------
+   ① 注番号・脚注の枠、対応線 → その組を選んで強調（点滅）
+   ② 見開きでグレーになっている側のページ → そのページに切り替え
+   ③ 何もないところ → 選択を解除 */
+function pdfPointAt(e){
+  const cv=$("#pageCanvas"), r=cv.getBoundingClientRect();
+  if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) return null;
+  const px=(e.clientX-r.left)*cv.width/r.width, py=(e.clientY-r.top)*cv.height/r.height;   // キャンバス画素
+  return {px, py, x:px/renderScale, y:py/renderScale};
+}
+function hitTest(pt){
+  const P=list[selected]; if(!P||!R) return null;
+  const s=ovS(), k=cssPx(), tol=5*k/s;     // 5 CSS px の遊び（PDF座標）
+  const halves=R.pages.filter(q=>q.pdfPage===P.pdfPage && !q.blank);
+  let best=null, bd=Infinity;
+  const inRect=(o)=>{ const b=rectOf(o), m=Math.max(tol, (10*k/s-b.w)/2, 0);
+    const dx=Math.max(b.x-m-pt.x, 0, pt.x-(b.x+b.w+m)), dy=Math.max(b.y-m-pt.y, 0, pt.y-(b.y+b.h+m));
+    return (dx===0&&dy===0) ? Math.hypot(pt.x-(b.x+b.w/2), pt.y-(b.y+b.h/2)) : Infinity; };
+  for(const p of halves){
+    for(const o of [...p.res.refs, ...p.res.notes]){ const d=inRect(o); if(d<bd){ bd=d; best={o, kind:'mark'}; } }
+  }
+  if(best) return best;
+  // 対応線（曲線を細かく区切って一番近い点で判定）
+  for(const p of halves) for(const r of p.res.refs){
+    if(!r.note || r.note.pg.pdfPage!==P.pdfPage) continue;
+    const G=linkGeom(r,r.note,s,k);
+    for(let i=0;i<=40;i++){
+      const t=i/40, u=1-t;
+      const x=u*u*u*G.x0+3*u*u*t*G.c1x+3*u*t*t*G.c2x+t*t*t*G.x1;
+      const y=u*u*u*G.y0+3*u*u*t*G.c1y+3*u*t*t*G.c2y+t*t*t*G.y1;
+      const d=Math.hypot(pt.x*s-x, pt.y*s-y);
+      if(d<6*k && d<bd){ bd=d; best={o:r, kind:'link'}; }
+    }
+  }
+  return best;
+}
+function halfAt(pt){
+  const P=list[selected]; if(!P||!R) return null;
+  return R.pages.find(q=>q.pdfPage===P.pdfPage && !q.blank && pt.x>=q.x0 && pt.x<q.x1) || null;
+}
+function previewClick(e){
+  if($("#viewer").classList.contains('hidden')) return;
+  const pt=pdfPointAt(e); if(!pt) return;
+  const h=hitTest(pt);
+  if(h){ activateObj(h.o, true); return; }
+  const q=halfAt(pt);
+  if(q && q!==list[selected]){ selectPage(list.indexOf(q), true); return; }
+  if(act){ act=null; cancelAnimationFrame(blinkRaf); drawOverlay(); markActiveRows(); updateNav(); updatePeek(); }
+}
+function hoverCursor(e){
+  if(!R || selected<0 || $("#viewer").classList.contains('hidden')) return;
+  const pt=pdfPointAt(e);
+  let cur='', tip='';
+  if(pt){
+    const h=hitTest(pt);
+    if(h){ cur='pointer'; tip=`注 ${h.o.n}（クリックで強調）`; }
+    else { const q=halfAt(pt); if(q && q!==list[selected]){ cur='pointer'; tip=`${LBL(q)} に切り替え`; } }
+  }
+  cen.style.cursor=cur; cen.title=tip;
+}
+let rsT=null;
+window.addEventListener('resize',()=>{ clearTimeout(rsT); rsT=setTimeout(()=>{ if(selected>=0){ renderedPdfPage=0; selectPage(selected); } },150); });
+
+/* ---------- キーボード（←→でページ送り） ---------- */
+document.addEventListener('keydown',e=>{
+  if(!list.length||optOpen) return;
+  const t=e.target; if(t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.tagName==='SELECT')) return;
+  if($("#fbModal").classList.contains('show')) return;
+  if(e.key==='ArrowDown'||e.key==='PageDown'){ e.preventDefault(); selectPage(Math.min(list.length-1,selected+1)); }
+  if(e.key==='ArrowUp'||e.key==='PageUp'){ e.preventDefault(); selectPage(Math.max(0,selected-1)); }
+  if(e.key==='Home'){ e.preventDefault(); selectPage(0); }
+  if(e.key==='End'){ e.preventDefault(); selectPage(list.length-1); }
+  if(e.key===' '){ e.preventDefault(); stepIssue(e.shiftKey?-1:1); }
+});
+
+/* ---------- CSV ---------- */
+$("#btnCsv").onclick=()=>{
+  const rows=[["種別","注番号","ページ","対応先ページ","判定","内容"]];
+  for(const r of R.refs) rows.push(["本文の注番号",r.n,LBL(r.pg),r.note?LBL(r.note.pg):"",r.status,r.status==='OK'?(r.where==='same'?'同じページ':'次のページ'):r.msg]);
+  for(const n of R.notes) rows.push(["脚注",n.n,LBL(n.pg),n.ref?LBL(n.ref.pg):"",n.status,n.msg||n.str]);
+  const csv="﻿"+rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(",")).join("\r\n");
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download=(fbFileName.replace(/\.pdf$/i,"")||"footnote")+"_脚注照合.csv"; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+};
+
+/* ---------- リセット・イベント ---------- */
+function resetAll(keepFile){
+  cancelFlag=true; pdfDoc=null; geoms=[]; R=null; list=[]; selected=-1; issues=[]; fbIssues=[]; renderedPdfPage=0; zoom=1;
+  if(!keepFile) fbFileName="";
+  $("#viewer").classList.add('hidden'); $("#drop").classList.remove('hidden');
+  $("#zoomctl").classList.add('hidden'); document.querySelectorAll('.navgrp').forEach(e=>e.classList.add('hidden')); act=null; hover=null;
+  $("#peek").classList.add('hidden'); peekCache.clear(); peekObj=null;
+  $("#plist").innerHTML='<div class="empty-msg">PDF未読込</div>'; $("#pcount").textContent="";
+  $("#tiles").innerHTML='<div class="empty-msg" style="padding:6px 0">—</div>';
+  $("#issueList").innerHTML='<div class="empty-msg">—</div>'; $("#pageList").innerHTML=''; $("#issPill").innerHTML=''; $("#pageHd").innerHTML='<span>表示中のページ</span>';
+  $("#file").value=""; $("#btnReset").disabled=true; $("#btnCsv").disabled=true;
+  showBanner(false); showLoading(false);
+}
+$("#btnOpen").onclick=()=>$("#file").click();
+$("#dropzone").onclick=()=>$("#file").click();
+$("#file").onchange=e=>{ if(e.target.files[0]) loadFile(e.target.files[0]); };
+$("#btnReset").onclick=()=>resetAll(false);
+$("#btnCancel").onclick=()=>{ cancelFlag=true; };
+const dz=$("#dropzone");
+['dragenter','dragover'].forEach(ev=>cen.addEventListener(ev,e=>{ e.preventDefault(); dz.classList.add('hot'); }));
+['dragleave','drop'].forEach(ev=>cen.addEventListener(ev,e=>{ e.preventDefault(); dz.classList.remove('hot'); }));
+cen.addEventListener('drop',e=>{ const f=e.dataTransfer.files[0]; if(f) loadFile(f); });
+
+/* ====== フィードバック（他のKENPANツールと同方式） ====== */
+(function(){
+  const FEEDBACK_ENDPOINT = "https://script.google.com/macros/s/AKfycbzIU0MdwtePu-JOYjFeajfQ82ZlBR2VrjLDxbTXJjeNu12wHRYt7cZCH6DjGdgRjbw/exec";
+  const FB_APP_VERSION = "v1.0";
+  const modal=$("#fbModal");
+  let fbVerdict="", fbIssueIndex=null;
+  function captureIssueThumb(iss){
+    try{
+      if(!iss||!iss.o) return "";
+      const cv=$("#pageCanvas"); if(!cv||!cv.width) return "";
+      const s=renderScale, o=iss.o, pad=60;
+      const x0=Math.max(0,o.x*s-pad*s/2), y0=Math.max(0,(o.y-o.size)*s-pad*s/2);
+      const w=Math.min(cv.width-x0,pad*s*3), h=Math.min(cv.height-y0,pad*s*1.4);
+      const c=document.createElement("canvas"); c.width=Math.max(1,Math.round(w)); c.height=Math.max(1,Math.round(h));
+      c.getContext("2d").drawImage(cv,x0,y0,w,h,0,0,c.width,c.height);
+      return c.toDataURL("image/png");
+    }catch(e){ return ""; }
+  }
+  function capturePageThumb(){ try{ const cv=$("#pageCanvas"); return (cv&&cv.width)?cv.toDataURL("image/jpeg",.8):""; }catch(e){ return ""; } }
+  /* 名前とアドレスは全KENPANツールで共通の保存名に入れる */
+  function kenpanWho(upd){
+    let r={name:"",email:""};
+    try{ const j=localStorage.getItem("kenpan-reporter"); if(j) r=Object.assign(r, JSON.parse(j)||{}); }catch(e){}
+    if(upd){ Object.assign(r,upd); try{ localStorage.setItem("kenpan-reporter", JSON.stringify(r)); }catch(e){} }
+    return r;
+  }
+  const KENPAN_MAIL_RE=/^[^@\s]+@fujiwara-i\.com$/i;
+  const curPage=()=>(selected>=0&&list[selected])?LBL(list[selected]):"";
+  function buildDetailText(iss){
+    try{
+      if(!R) return "";
+      const lines=[];
+      if(iss) lines.push(`指摘: ${LBL(iss.pg)} 注${iss.n} [${iss.status}] ${iss.msg||""}`);
+      const P=iss?iss.pg:list[selected];
+      if(P){
+        lines.push(`[${LBL(P)}] 領域=${P.res.method} 罫線y=${P.res.rule?P.res.rule.y.toFixed(1):"-"} 本文サイズ=${R.bodySize}`);
+        lines.push("  本文の注番号: "+P.res.refs.map(r=>`${r.n}(${r.status}${r.where?"/"+r.where:""})`).join(", "));
+        lines.push("  脚注: "+P.res.notes.map(n=>`${n.n}(${n.status})`).join(", "));
+        if(P.res.area) lines.push("  脚注行: "+P.res.area.lines.slice(0,12).map(L=>L.str.trim().slice(0,24)).join(" | "));
+      }
+      return lines.join("\n");
+    }catch(e){ return ""; }
+  }
+  function captureDiag(){
+    try{
+      if(!pdfDoc) return JSON.stringify({ran:false,note:"PDF未読込"});
+      if(!R) return JSON.stringify({ran:false,inputs:{pages:pdfDoc.numPages},note:"解析未実行"});
+      const st={}; list.forEach(p=>{ const k=p.status||"none"; st[k]=(st[k]||0)+1; });
+      return JSON.stringify({ran:true, inputs:{pages:pdfDoc.numPages, logicalPages:list.length, refs:R.refs.length, notes:R.notes.length,
+        page:curPage()}, params:Object.assign({bodySize:R.bodySize},OPTS), counts:{status:st},
+        note: R.refs.length===0 ? "本文の注番号を1つも検出できていない（上付きでない・アウトライン化を疑う）" : ""});
+    }catch(e){ return JSON.stringify({ran:null,note:"診断の収集に失敗: "+e}); }
+  }
+  function setVerdict(v){ fbVerdict=v; document.querySelectorAll("#fbVerdict button").forEach(b=>b.classList.toggle("on",b.dataset.v===v)); }
+  function showNote(msg,ok){ const n=$("#fbNote"); n.style.display="block"; n.className="fbnote"+(ok?" ok":""); n.innerHTML=msg; }
+  function openModal(pre){
+    pre=pre||{};
+    fbIssueIndex=(pre.issueIndex!=null)?pre.issueIndex:null;
+    $("#fbFile").value=fbFileName||"（未読込）";
+    $("#fbFileHint").textContent="表示ページ: "+(curPage()||"—");
+    $("#fbPage").value=pre.page||curPage();
+    $("#fbCategory").value=pre.category||"";
+    $("#fbComment").value=pre.comment||"";
+    const who=kenpanWho(); $("#fbReporter").value=who.name||""; $("#fbEmail").value=who.email||"";
+    $("#fbNote").style.display="none"; $("#fbSend").disabled=false; $("#fbSend").textContent="送信する";
+    setVerdict(pre.verdict||""); modal.classList.add("show");
+  }
+  function closeModal(){ modal.classList.remove("show"); }
+  async function send(){
+    if(!fbVerdict){ showNote("「検出結果は正しかった？」を選択してください。",false); return; }
+    const reporter=$("#fbReporter").value.trim(), email=$("#fbEmail").value.trim().toLowerCase();
+    if(!reporter){ showNote("お名前を入れてください（対応のご連絡に使います）。",false); $("#fbReporter").focus(); return; }
+    if(!KENPAN_MAIL_RE.test(email)){ showNote("メールアドレスは社内アドレス（@fujiwara-i.com）で入れてください。",false); $("#fbEmail").focus(); return; }
+    kenpanWho({name:reporter,email});
+    const iss=(fbIssueIndex!=null&&fbIssues[fbIssueIndex])?fbIssues[fbIssueIndex]:null;
+    const btn=$("#fbSend"); btn.disabled=true; btn.textContent="画像を準備中…";
+    const o=iss&&iss.o;
+    const payload={
+      tool:"footnote_kenpan", verdict:fbVerdict, category:$("#fbCategory").value,
+      file:$("#fbFile").value.trim(), page:$("#fbPage").value.trim(), comment:$("#fbComment").value.trim(),
+      reporter, email, appVersion:FB_APP_VERSION, userAgent:navigator.userAgent,
+      ruleId: iss?(iss.kind==="rule"?"FN-RULE-MISSING":(iss.kind==="ref"?"FN-REF-":"FN-NOTE-")+(iss.o.where||iss.status)):"",
+      expected: iss?(iss.kind==='ref'?"注"+iss.n+"の脚注が同ページか次ページにある":"脚注"+iss.n+"に対応する本文の注番号がある"):"",
+      actual: iss?(iss.msg||""):"",
+      bbox: JSON.stringify(o?[[o.x,o.y-o.size,o.x+(o.w||o.size),o.y]]:[]),
+      engine:"pdfjs-text", thumb: iss?captureIssueThumb(iss):capturePageThumb(),
+      detailText: buildDetailText(iss), diag: captureDiag()
+    };
+    btn.textContent="送信中…";
+    try{
+      await fetch(FEEDBACK_ENDPOINT,{method:"POST",mode:"no-cors",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(payload)});
+      showNote("送信しました。ありがとうございます！",true);
+      $("#fbComment").value=""; setVerdict("");
+      setTimeout(closeModal,1100);
+    }catch(err){
+      showNote("送信に失敗しました。ネットワークをご確認のうえ再度お試しください。",false);
+      btn.disabled=false; btn.textContent="送信する";
+    }
+  }
+  function fbFromIssue(i){
+    const iss=fbIssues[i];
+    if(!iss){ openModal({verdict:"false_positive"}); return; }
+    openModal({verdict:"false_positive", category:iss.kind==='ref'?"注の位置":"脚注の番号", page:LBL(iss.pg),
+      comment:`［該当検出: 注${iss.n}／${iss.msg||""}］`, issueIndex:i});
+  }
+  $("#fbOpen").addEventListener("click",()=>openModal());
+  $("#fbCancel").addEventListener("click",closeModal);
+  modal.addEventListener("click",e=>{ if(e.target===modal) closeModal(); });
+  document.addEventListener("keydown",e=>{ if(e.key==="Escape"&&modal.classList.contains("show")) closeModal(); });
+  document.querySelectorAll("#fbVerdict button").forEach(b=>b.addEventListener("click",()=>setVerdict(b.dataset.v)));
+  $("#fbSend").addEventListener("click",send);
+  window.fbFromIssue=fbFromIssue;
+})();
+</script>
+<script>window.KENPAN_HAS_WORK=function(){ return !!pdfDoc; };</script>
+<script src="../assets/kenpan-nav.js"></script>
+</body>
+</html>
