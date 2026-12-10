@@ -2668,6 +2668,17 @@ return { KINDS, LENS, splitRest, foldsFor, buildParts, buildFromFiles, joints, m
         }
       }
 
+      // 画像（一枚もの）の中では罫線を探さない（2026-12-10 きみのいす p.10）。水彩の雪の線・紙の目の細い筋を罫線と取り違え、
+      // 絵の辺を 1mm ほどの区間で飛び飛びに補っていた。絵柄は部分的には補わない（足りなければ下の「画像の範囲をフォロー」で辺いっぱい）
+      if (lineRuns.length && o.objects && o.objects.length) {
+        const e5 = mm2pt(0.5), in5 = mm2pt(5);
+        const touch = (R) => side === 'top' ? R.t >= trim.t - e5 && R.b < trim.t - in5 : side === 'bottom' ? R.b <= trim.b + e5 && R.t > trim.b + in5
+          : side === 'left' ? R.l <= trim.l + e5 && R.r > trim.l + in5 : R.r >= trim.r - e5 && R.l < trim.r - in5;
+        const at = (i) => (horiz ? (a0 + i + 0.5) / s + view.l : view.t - (a0 + i + 0.5) / s);
+        const inObj = (v) => o.objects.some((R) => touch(R) && (horiz ? v >= R.l && v <= R.r : v >= R.b && v <= R.t));
+        for (let j = lineRuns.length - 1; j >= 0; j--) if (inObj(at((lineRuns[j].s + lineRuns[j].e) / 2))) lineRuns.splice(j, 1);
+      }
+
       const inkRatio = n ? inkCols / n : 0;
       if (inkRatio < minInkRatio && !lineRuns.length) { res[side] = { status: 'margin', needPt, inkRatio, fringe, inset }; continue; }
 
