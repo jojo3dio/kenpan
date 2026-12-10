@@ -2219,6 +2219,29 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
     }
     return 0;
   }
+  /* 淡い縁の見分け（2026-12-10）：列ごとの「絵柄の終わりから 0.1〜0.4mm 奥の濃さ」と「fringeWalk と同じ奥の濃さ」 */
+  const FRINGE_CLEAN = 0.5, FRINGE_WIN = mm2pt(2.5);
+  function fringeBand(avg, p0, out, s) {
+    const maxPx = Math.round(FRINGE_MAX * s), refPx = Math.max(2, Math.round(FRINGE_REF * s));
+    const b0 = Math.max(1, Math.round(mm2pt(0.1) * s)), b1 = Math.max(b0 + 1, Math.round(mm2pt(0.4) * s));
+    let ob = 0, ref = 0;
+    for (let j = b0; j < b1; j++) ob += avg(p0 - out * j);
+    for (let j = 0; j < refPx; j++) ref += avg(p0 - out * (maxPx + j));
+    return { ob: ob / (b1 - b0), ref: ref / refPx };
+  }
+  /* 辺に沿って ±FRINGE_WIN ずつ均した「終わりぎわ ÷ 奥」の中央値が FRINGE_CLEAN 以上なら、スパッと切れた絵（淡い縁なし）。
+     ob・ref は列ごと（s = px/pt）、NaN = 見ない列 */
+  function fringeIsClean(ob, ref, s) {
+    const W = Math.max(2, Math.round(FRINGE_WIN * s)), n = ob.length, rs = [];
+    for (let c = 0; c < n; c += W) {
+      let so = 0, sr = 0, cnt = 0;
+      for (let i = Math.max(0, c - W); i < Math.min(n, c + W); i++) if (!isNaN(ob[i]) && ref[i] >= FRINGE_MIN_REF) { so += ob[i]; sr += ref[i]; cnt++; }
+      if (cnt >= W / 2 && sr > 0) rs.push(so / sr);
+    }
+    if (!rs.length) return false;
+    rs.sort((x, y) => x - y);
+    return percentile(rs, 0.5) >= FRINGE_CLEAN;
+  }
   const sideOpt = (v, side) => (v && typeof v === 'object' ? !!v[side] : !!v);
 
   /* 長さが min 未満の区間を、隣の区間に吸収する（いちばん短いものから順に）。
@@ -2331,6 +2354,7 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       const inkIn = (a) => intrusionAt(inked, horiz, edgeIdx, edgePx, out, a, intrPx, thickPx);
       // 淡い縁（NOTES 3章「淡い縁」）。fr = 淡い縁の幅（px）。cutF = この辺は淡い縁を切って判定・補正する
       const fr = new Float32Array(n);
+      const frOb = new Float32Array(n).fill(NaN), frRef = new Float32Array(n).fill(NaN);   // 絵柄の終わりぎわの濃さ・奥の濃さ（スパッと切れた絵の見分け用）
       const cutF = sideOpt(o.cutFringe, side), fillIn = sideOpt(o.fillInset, side);
       const fw = Math.max(1, Math.round(mm2pt(0.1) * s)), frMaxPx = Math.round(FRINGE_MAX * s);
 
@@ -2366,8 +2390,10 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
             }
             if (lastF >= needPx + frMaxPx) lastF = -2;
           }
-          const f = lastF === -2 ? 0 : fringeWalk(avg, lastF >= 0 ? firstOut + out * lastF : firstOut - out, out, s);
+          const pF = lastF >= 0 ? firstOut + out * lastF : firstOut - out;
+          const f = lastF === -2 ? 0 : fringeWalk(avg, pF, out, s);
           fr[i] = f > 0 ? Math.max(0, f - (lastF - last)) : 0;
+          if (lastF !== -2) { const b = fringeBand(avg, pF, out, s); frOb[i] = b.ob; frRef[i] = b.ref; }
         }
         // 端の画素の塗られ具合（アンチエイリアスの濃さ ÷ 1つ内側の画素の濃さ）で、端を1画素より細かく求める。
         // 判定（ext）には使わない。補正で「元の絵柄の端」からクリップするためだけに使う（重ねない・隙間を作らない）
@@ -2386,6 +2412,12 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
         const aa = cnt > 0 && mid / cnt >= 0.2;
         for (let i = 0; i < n; i++) if (!isNaN(sub[i])) sub[i] = Math.max(0, sub[i] + (!aa && covs[i] >= 0.99 ? 0.5 : covs[i]));
       }
+      // スパッと切れた絵（2026-12-10 きみのいす p.3）：水彩・色鉛筆の絵は、紙の目で列ごとに明るい所がばらばらにあり、
+      // 列ごとに見ると淡い縁に見える。辺に沿って 5mm ずつ均すと、淡い縁のある絵（スキャンの端）は終わりぎわが奥より
+      // はっきり薄い（奥の 0.06〜0.25 倍）が、スパッと切れた絵は奥と同じくらい（0.74〜0.97 倍）。辺の中央値で見分け、
+      // スパッと切れた辺は淡い縁を見ない（絵柄の端から反転する）
+      const clean = fringeIsClean(frOb, frRef, s);
+      if (clean) fr.fill(0);
       // 淡い縁の集計（切るかどうかに関わらず出す。画面のアラート用）
       let fringe = null;
       {
@@ -2399,8 +2431,11 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
         ws.sort((x, y) => x - y);
         if (fin && ws.length / fin >= 0.15) fringe = { ratio: ws.length / fin, medPt: percentile(ws, 0.5), maxPt: percentile(ws, 0.95), gainRatio: gain / n, cut: cutF };
       }
+      // 淡い縁が辺の一部の列（15% 未満）にしか無い辺も切らない。ばらばらの列だけ切ると、紙の目の明るい所で
+      // 端が内側へ入って「不足」になり、軸も内側へ寄る（きみのいす p.1 の天。淡い縁は辺に沿って帯で続くもの）
+      const noFringe = clean || !fringe;
       // 淡い縁を切る：外端から淡い縁の幅だけ内側を「濃い所の端」にし、判定と反転の軸に使う（仕上がり線の内側へ入ってもよい。食い込みと同じ扱い）
-      if (cutF) for (let i = 0; i < n; i++) {
+      if (cutF && !noFringe) for (let i = 0; i < n; i++) {
         if (ext[i] === Infinity || !(fr[i] > 0)) continue;
         const k1 = ext[i] - fr[i];                       // 濃い所の外端（firstOut の内側の境目から外へ px）
         ext[i] = Math.max(0, k1);
@@ -2614,7 +2649,7 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
       const worst = segments.length ? Math.min(...segments.map((g) => g.extPt)) : null;
       res[side] = {
         status: segments.length ? 'short' : 'ok',
-        needPt, inkRatio, lightDropped, intrudedPt: intruded / s, fringe, inset, followed, lines,
+        needPt, inkRatio, lightDropped, intrudedPt: intruded / s, fringe, fringeClean: noFringe, inset, followed, lines,
         shortRatio: shortLen / ((horiz ? trim.r - trim.l : trim.t - trim.b) || 1),   // 足りない区間の長さの割合
         partial: segments.length > 0 && shortLen < 0.97 * (horiz ? trim.r - trim.l : trim.t - trim.b),
         minPt: percentile(finite, 0.05),
@@ -2784,6 +2819,8 @@ return { info, apply, revert, MM, DEFAULT_LAYER, edgeFor, bandRect, pageGeom, Do
   function refineEdges(edges, side, img, geom, o) {
     const e = edges[side];
     if (!e || e.status !== 'short' || !e.segments || !e.segments.length) return false;
+    // 淡い縁を切らない辺（スパッと切れた辺・淡い縁が帯になっていない辺。analyzeEdges の fringeClean）は、測り直しでも切らない
+    if (e.fringeClean) o = Object.assign({}, o, { cutFringe: false });
     const { A, D, Dax } = measureEdgeSamples(img, geom, side, o);
     if (!A.length) return false;
     shapeSegments(e.segments, A, D, e.needPt, 1 / geom.scale, Dax);
