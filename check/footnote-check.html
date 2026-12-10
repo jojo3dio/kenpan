@@ -717,9 +717,12 @@ FN.analyzeHalf = function(P, opts, bodySize){
     // 続き行（番号で始まらない行）の左端の最頻値。番号行がそれより左に出ていればぶら下げ組
     const cont = area.lines.filter(L => !FN.NOTE_HEAD_RE.test(FN.Z2H(L.str)));
     const contX = cont.length ? mode(cont.map(L=>Math.round(L.x))) : null;
-    for(const L of area.lines){
-      const n = FN.noteHead(L, contX);
-      if(n!=null) res.notes.push({n, x:L.x, y:L.y, size:L.mainSize, str:L.str.trim().slice(0,60), pg:P});
+    const heads = area.lines.map(L => ({L, n: FN.noteHead(L, contX)})).filter(h => h.n!=null);
+    // ぶら下げ組（番号行が続き行より左に出る）のページでは、左に出ていない行は続き行の頭の数字（「38 cogn.…」など）
+    const hang = contX!=null && heads.some(h => h.L.x < contX - 1.5);
+    for(const {L, n} of heads){
+      if(hang && !(L.x < contX - 1.5)) continue;
+      res.notes.push({n, x:L.x, y:L.y, size:L.mainSize, str:L.str.trim().slice(0,60), pg:P});
     }
   }
 
@@ -727,7 +730,14 @@ FN.analyzeHalf = function(P, opts, bodySize){
   const bodyBottom = area ? area.y0 : Infinity;
   // 上付きの番号のかけら（Acrobatで打ち替えた1文字ずつの数字や、「－4）」「, 12）」のような続き）を、
   // 同じ高さで並んでいるものどうしつなげて1つのまとまりにする
-  const sups = P.items.filter(t => isSupCand(t) || isSepPiece(t)).sort((a,b)=>a.y-b.y||a.x-b.x);
+  // 傍点（ルビで付けた「・」。フォントによっては数字の字形に化けて取れる）は除く：
+  // 極端に小さい、または同じ1文字が同じ高さで3つ以上並んでいるもの
+  const tiny = t => t.size < bodySize*0.42;
+  const dotKey = t => t.str.trim().length===1 ? t.str.trim()+'@'+Math.round(t.y)+'@'+t.size.toFixed(1) : null;
+  const dotCnt = {};
+  P.items.forEach(t => { const k = dotKey(t); if(k && t.size <= bodySize*0.8) dotCnt[k] = (dotCnt[k]||0)+1; });
+  const isDot = t => tiny(t) || (/^[0-9０-９・･.．]$/.test(t.str.trim()) && dotCnt[dotKey(t)] >= 3);
+  const sups = P.items.filter(t => (isSupCand(t) || isSepPiece(t)) && !isDot(t)).sort((a,b)=>a.y-b.y||a.x-b.x);
   const merged = [];
   for(const t of sups){
     const L = merged[merged.length-1];
@@ -765,7 +775,12 @@ FN.analyzeHalf = function(P, opts, bodySize){
     if(opts.needRaise !== false && !raised) continue;     // 上付きでない小さい数字（下付き等）は対象外
     if(raised && dyN > nb.size*0.62){
       // ルビの位置：番号の左右が本文の文字に重なっていること（行間の図版の数字などを除く）
-      const over = Math.min(t.x+t.w, nb.x+nb.w) - Math.max(t.x, nb.x);
+      // 同じ行の文字はまとめて見る（「学派の争い」「」」のように分かれて取れる行の境目に乗ることがある）
+      let over = 0;
+      for(const o of normal){
+        if(o.size < t.size*1.2 || Math.abs(o.y-nb.y) > 1) continue;
+        over += Math.max(0, Math.min(t.x+t.w, o.x+o.w) - Math.max(t.x, o.x));
+      }
       if(over < t.w*0.3) continue;
       t.ruby = true;
     }
@@ -797,7 +812,9 @@ FN.noteHead = function(L, contX){
   const rest = s.slice(m[0].length);
   if(!rest.trim()) return null;                           // 数字だけの行（ノンブル等）
   if(!/[^\s0-9.,、，・\-]/.test(rest)) return null;          // 数字の並び（表など）
-  if(FN.UNIT_RE.test(rest)) return null;                  // 「６ 頁」「2019年」など続き行の数字
+  // 「６ 頁」「2019年」など続き行の数字。「1）」のように閉じ括弧があれば番号と分かるので見ない（「1） 日本の…」）
+  if(!m[1] && !m[4] && FN.UNIT_RE.test(rest)) return null;
+  if(/^\s*[;；:：,，.．、。]/.test(rest)) return null;     // 「680）; 毛利…」のような文献の続き
   const sep = !!(m[1] || m[4] || /\s/.test(m[3]+m[5]) || /^\s/.test(rest));   // 番号のあとの区切り（空白・括弧）
   if(contX!=null){
     // ぶら下げ組なら番号行は続き行より左に出る。そろっている組版は区切りを条件にする
