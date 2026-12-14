@@ -2418,7 +2418,7 @@ function kanjiToArabic(s){
 
 // テキスト末尾から「ページ番号らしきトークン」（算用数字・全角数字・ローマ数字・漢数字）を切り出す
 // 戻り値: {title, label(アラビア数字文字列)} または null
-const LABEL_TOKEN = "(?:[0-9０-９]{1,4}|[ivxlcdmIVXLCDM]{1,7}|[〇零一二三四五六七八九十百千]{1,6})";
+const LABEL_TOKEN = "(?:[0-9０-９]{1,4}|[ivxlcdmIVXLCDM]{1,7}|[\u2160-\u216B\u2170-\u217B]{1,3}|[〇零一二三四五六七八九十百千]{1,6})";
 // 見出しとして妥当か（数字・記号だけの文字列は見出しとして扱わない）
 // 上限は「本文の地の文をうっかり拾わない」ためのガード。専門書の目次には
 // 「11.3　COLUMN　現生種のムカシシロアリ（Mastotermes darwiniensis）について」のように
@@ -4763,8 +4763,11 @@ function normalizeLabel(s){
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
     .replace(/[\uFF01-\uFF5E]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
     .replace(/\u3000/g, " ")
+    .replace(/[\u2160-\u216B\u2170-\u217B]/g, ch => ROMAN_UNI_ASCII[(ch.charCodeAt(0) - 0x2160) % 16])
     .trim();
 }
+// 「ⅶ」「Ⅶ」のように1文字で表すローマ数字（Unicode）→ 英字の綴り
+const ROMAN_UNI_ASCII = ["i","ii","iii","iv","v","vi","vii","viii","ix","x","xi","xii"];
 
 // detect_and_read 相当（行頭のタブ数を初期階層として解釈）
 function parseEntries(text){
@@ -4880,6 +4883,134 @@ async function getPrintedPageNumber(pdfjsDoc, physIdx){
     return best ? best.n : null;
   }catch(e){}
   return null;
+}
+
+// ───────────────────────────────────────────
+//  印字ノンブルによるページ解決
+// ───────────────────────────────────────────
+// PDFに /PageLabels が無い（＝通しページ）PDFや、ページラベルが印字ノンブルと合わないPDFでは、
+// 目次のページ番号を通しページとして当ててしまい、しおりが一律にずれる。
+// そこで全ページの天・地の帯からノンブルを読み、「印字ノンブル → 物理ページ」の対応表を作る。
+//   ・「4 第Ⅰ部 …」「第1章 … 5」「目　次 xiii」のように柱と同じ行に並ぶノンブルも、行頭／行末の数字として拾う
+//   ・ローマ数字（前付）と算用数字（本文）は別系統として扱う
+//   ・前後のページと番号の並びが合わない読み取り（章番号・図番号など）は捨てる
+//   ・扉・白ページなどノンブルの無いページは、前後のノンブルから補う
+function parseFolioToken(tok){
+  const t = normalizeLabel(String(tok == null ? "" : tok));
+  if(/^\d{1,4}$/.test(t)) return {kind: "a", n: parseInt(t, 10)};
+  if(/^[ivxlcdm]{1,7}$/i.test(t)){
+    const n = romanToArabic(t);
+    if(n) return {kind: "r", n};
+  }
+  return null;
+}
+function arabicToRoman(n){
+  const tbl = [[1000,"m"],[900,"cm"],[500,"d"],[400,"cd"],[100,"c"],[90,"xc"],[50,"l"],[40,"xl"],[10,"x"],[9,"ix"],[5,"v"],[4,"iv"],[1,"i"]];
+  let out = "";
+  for(const [v, r] of tbl){ while(n >= v){ out += r; n -= v; } }
+  return out;
+}
+async function readPageFolio(pdfjsDoc, physIdx, trim){
+  try{
+    const page = await pdfjsDoc.getPage(physIdx + 1);
+    const view = page.view;   // [x0, y0, x1, y1]（PDF座標）
+    let y0 = view[1], y1 = view[3];
+    // データ納品用などトンボ付きPDFでは、仕上がり（TrimBox）基準で天地の帯をとる
+    if(trim && trim.height > 50){
+      const ty0 = Math.max(y0, trim.y), ty1 = Math.min(y1, trim.y + trim.height);
+      if(ty1 - ty0 > 50){ y0 = ty0; y1 = ty1; }
+    }
+    const band = (y1 - y0) * 0.12;
+    const tc = await getTextContentFixed(page);
+    const items = tc.items.filter(it => {
+      if(!it.str || !it.str.trim()) return false;
+      const y = it.transform[5];
+      return (y >= y0 - 2 && y <= y0 + band) || (y <= y1 + 2 && y >= y1 - band);
+    });
+    if(items.length === 0) return null;
+    const ys = [...new Set(items.map(it => Math.round(it.transform[5])))].sort((a, b) => b - a);
+    const rows = [];
+    let cur = null;
+    for(const y of ys){
+      if(!cur || cur.ref - y > 2){ cur = {ref: y, ys: new Set([y])}; rows.push(cur); }
+      else cur.ys.add(y);
+    }
+    let best = null;
+    for(const row of rows){
+      const its = items.filter(it => row.ys.has(Math.round(it.transform[5])))
+                       .sort((a, b) => a.transform[4] - b.transform[4]);
+      let text = "", prevEnd = null;
+      for(const it of its){
+        const x = it.transform[4];
+        if(prevEnd !== null && x - prevEnd > 1) text += " ";
+        text += it.str;
+        prevEnd = x + (it.width || 0);
+      }
+      const compact = text.replace(/[\s　]/g, "");
+      let f = parseFolioToken(compact);
+      if(!f){
+        const toks = text.split(/[\s　]+/).filter(Boolean);
+        if(toks.length >= 2){
+          const head = parseFolioToken(toks[0]), tail = parseFolioToken(toks[toks.length - 1]);
+          if(head && !tail) f = head;
+          else if(tail && !head) f = tail;
+        }
+      }
+      if(!f) continue;
+      const dist = Math.min(row.ref - y0, y1 - row.ref);
+      if(!best || dist < best.dist) best = {f, dist};
+    }
+    return best ? best.f : null;
+  }catch(e){}
+  return null;
+}
+async function buildFolioMap(pdfjsDoc, totalPages, trims){
+  const read = new Array(totalPages).fill(null);
+  for(let i = 0; i < totalPages; i++) read[i] = await readPageFolio(pdfjsDoc, i, trims && trims[i]);
+  // 前後の同じ系統の読み取りと番号の並びが合うものだけを採用
+  const ok = new Array(totalPages).fill(null);
+  let readCount = 0;
+  for(const kind of ["a", "r"]){
+    const idx = [];
+    read.forEach((f, i) => { if(f && f.kind === kind) idx.push(i); });
+    readCount += idx.length;
+    for(let k = 0; k < idx.length; k++){
+      const i = idx[k], d = i - read[i].n;
+      const p = k > 0 ? idx[k - 1] : -1, q = k + 1 < idx.length ? idx[k + 1] : -1;
+      if((p >= 0 && p - read[p].n === d) || (q >= 0 && q - read[q].n === d)) ok[i] = read[i];
+    }
+  }
+  const map = new Map();
+  const labels = new Array(totalPages).fill(null);
+  const put = (kind, n, i) => {
+    if(n < 1 || labels[i] !== null) return false;
+    const key = kind + ":" + n;
+    if(!map.has(key)) map.set(key, i);
+    labels[i] = kind === "a" ? String(n) : arabicToRoman(n);
+    return true;
+  };
+  ok.forEach((f, i) => { if(f) put(f.kind, f.n, i); });
+  // ノンブルの無いページを補う：まず後ろのノンブルから遡り（部扉・章扉・白ページ）、残りを前から延ばす
+  ok.forEach((f, i) => {
+    if(!f) return;
+    for(let j = i - 1, n = f.n - 1; j >= 0 && n >= 1 && !ok[j]; j--, n--){ if(!put(f.kind, n, j)) break; }
+  });
+  ok.forEach((f, i) => {
+    if(!f) return;
+    for(let j = i + 1, n = f.n + 1; j < totalPages && !ok[j]; j++, n++){ if(!put(f.kind, n, j)) break; }
+  });
+  const okCount = ok.filter(Boolean).length;
+  const okArabic = ok.filter(f => f && f.kind === "a").length;
+  return {
+    ok, labels, okCount, readCount,
+    reliable: okArabic >= 3 && okCount * 2 >= readCount,
+    resolve(label){
+      const f = parseFolioToken(label);
+      if(!f) return null;
+      const p = map.get(f.kind + ":" + f.n);
+      return p === undefined ? null : p;
+    },
+  };
 }
 
 // build_offset_map 相当：/PageLabels の定義が実際のページとずれているPDFを救済する。
@@ -5112,15 +5243,48 @@ async function runBookmark(opts){
       }
     }catch(e){ previewPageLabels = null; }
 
+    // 印字ノンブルを読み、PDFのページ番号（ページラベル／通しページ）と合っているか確かめる
+    log("── 印字ノンブル読み取り中 ──");
+    let folio = null, useFolio = false, labelsMatchFolio = false;
+    try{
+      const trims = pdfDoc.getPages().map(pg => { try{ return pg.getTrimBox(); }catch(_){ return null; } });
+      folio = await buildFolioMap(pdfjsDoc, totalPages, trims);
+      log(`  ノンブルを読み取れたページ：${folio.okCount} / ${totalPages}`);
+    }catch(e){ folio = null; console.error(e); }
+    if(folio && folio.reliable){
+      let agree = 0, cmp = 0;
+      folio.ok.forEach((f, i) => {
+        if(!f) return;
+        cmp++;
+        const lab = previewPageLabels ? previewPageLabels[i] : String(i + 1);   // ラベルが無ければ通しページ
+        const pf = lab != null ? parseFolioToken(lab) : null;
+        if(pf && pf.kind === f.kind && pf.n === f.n) agree++;
+      });
+      if(agree * 10 >= cmp * 9){
+        labelsMatchFolio = true;
+        log(`  PDFのページ番号は印字ノンブルと一致しています（${agree}/${cmp}）`);
+      }else{
+        useFolio = true;
+        log(`  ⚠ PDFの${segments.length > 0 ? "ページラベル" : "ページ番号（通しページ）"}が印字ノンブルと合わないため（一致 ${agree}/${cmp}）、印字ノンブルでページを解決します`, "warn");
+        previewPageLabels = folio.labels.slice();
+      }
+    }else if(folio){
+      log("  ノンブルを十分に読み取れなかったため、PDFのページ番号で解決します");
+    }
+
     let offsetMap = {};
-    if(segments.length > 0){
+    if(useFolio){
+      // 印字ノンブルで解決するので、ページラベルのズレ補正は行わない
+    }else if(labelsMatchFolio){
+      log("  ページラベルが印字ノンブルと一致しているため、ズレ補正は行いません");
+    }else if(segments.length > 0){
       log(`  PageLabels 区間数：${segments.length}`);
       for(const s of segments){
         log(`    phys=${s.physStart}, prefix='${s.prefix}', style='${s.style}', start=${s.startVal}`);
       }
       log("── ズレ検証・補正中 ──");
       offsetMap = await buildOffsetMap(segments, totalPages, pdfjsDoc);
-    }else{
+    }else if(segments.length === 0){
       log("  PageLabels なし → 物理ページ番号をそのまま使用");
     }
 
@@ -5128,6 +5292,8 @@ async function runBookmark(opts){
     // ラベルは正規化（全角英数→半角・制御文字除去）してから照合する
     const resolveLabel = label => {
       const t = normalizeLabel(label);
+      // 印字ノンブルで解決する場合、PDFのページ番号（ずれている）には戻らない
+      if(useFolio) return folio.resolve(t);
       if(segments.length > 0){
         const phys = labelToPhys(t, segments, totalPages, offsetMap);
         if(phys !== null) return phys;

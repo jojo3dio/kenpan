@@ -389,7 +389,7 @@
 <div class="app">
   <header>
     <div class="brand"><span class="mk" style="background:none;width:26px;height:26px;transform:none;color:var(--amber);display:flex;align-items:center;justify-content:center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="8" height="16" rx="1.5"/><rect x="13" y="4" width="8" height="16" rx="1.5"/><path d="M7 9h0M7 13h0" stroke-linecap="round"/></svg></span>
-      <span class="brandtxt"><h1>下版PDF 差分チェッカー</h1><span class="ver">v1.27　·　local · no-upload</span></span>
+      <span class="brandtxt"><h1>下版PDF 差分チェッカー</h1><span class="ver">v1.30　·　local · no-upload</span></span>
     </div>
     <div class="loaders">
       <label class="drop a" id="dropA">
@@ -685,6 +685,7 @@ const S = {
   tomboBoxesA:null, tomboBoxesB:null,     // v1.20 TrimBoxが実際のトンボと違うPDFを、描かれたトンボで補正したボックス（無ければnull）
   tomboChecked:false, tomboToastShown:false,
   profA:[], profB:[],                     // 物理ページごとの内容バイト数（絵柄マッチの候補絞り込み用）
+  sigA:[], sigB:[],                       // v1.29 物理ページごとのデータ指紋（内容・画像・ボックスのバイト列）。A/Bで同じなら描画せず「差分なし」
   pairing:false, pairAbort:false,         // ページ対応の照合中フラグ／中断要求
   originMode:"center",                   // 位置合わせ起点 center/trim/bleed/page
   compareScope:"marks",                  // 比較範囲 full/marks(トンボ無視)/trim(仕上がりのみ)
@@ -727,7 +728,7 @@ async function loadPdf(file, side, opts){
     S.pairAbort=false;
     const buf = await file.arrayBuffer();
     const rb = await readBoxes(buf.slice(0));           // pdf-libにはコピーを渡す
-    const boxes = rb.boxes, prof = rb.prof;
+    const boxes = rb.boxes, prof = rb.prof, sig = rb.sig||[];
     // 同じ枠に別PDFを読み直したとき、前のPDFをdestroy()せずに参照を上書きしていたため、
     // 前のドキュメント（実データで48MB／ワーカー1本）が解放されず、読み直すたびにメモリと
     // ワーカーが積み上がって動作が重くなっていた。先に必ず破棄する。
@@ -741,10 +742,10 @@ async function loadPdf(file, side, opts){
       cMapPacked:true,
       standardFontDataUrl:"https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/"
     }).promise;
-    if(side==="A"){ S.docA=doc; S.nameA=file.name; S.boxesA=boxes; S.rawBoxesA=boxes; S.tomboBoxesA=null; S.tomboBoxesB=null; S.tomboChecked=false; S.profA=prof;
+    if(side==="A"){ S.docA=doc; S.nameA=file.name; S.boxesA=boxes; S.rawBoxesA=boxes; S.tomboBoxesA=null; S.tomboBoxesB=null; S.tomboChecked=false; S.profA=prof; S.sigA=sig;
       $("#lblA").innerHTML=`<span class="ok">✓ 読込済</span><b>${esc(file.name)}</b> · ${doc.numPages}p`;
       $("#dropA").classList.add("loaded"); }
-    else        { S.docB=doc; S.nameB=file.name; S.boxesB=boxes; S.rawBoxesB=boxes; S.tomboBoxesA=null; S.tomboBoxesB=null; S.tomboChecked=false; S.profB=prof;
+    else        { S.docB=doc; S.nameB=file.name; S.boxesB=boxes; S.rawBoxesB=boxes; S.tomboBoxesA=null; S.tomboBoxesB=null; S.tomboChecked=false; S.profB=prof; S.sigB=sig;
       $("#lblB").innerHTML=`<span class="ok">✓ 読込済</span><b>${esc(file.name)}</b> · ${doc.numPages}p${JOBS.length>1?`（下版 ${JOBS.length}本）`:""}`;
       $("#dropB").classList.add("loaded"); }
     S.page=1; S.offX=0; S.offY=0; S.pageSummary=null;   // 走査結果を無効化
@@ -1092,15 +1093,81 @@ async function readBoxes(buf){
   if(!window.PDFLib) return {boxes:[], prof:[]};
   try{
     const doc=await PDFLib.PDFDocument.load(buf,{updateMetadata:false, throwOnInvalidObject:false});
-    const pages=doc.getPages(); const out=[]; const prof=[];
+    const pages=doc.getPages(); const out=[]; const prof=[]; const sig=[]; const sc=new Map();
     for(const p of pages){
       const safe=fn=>{try{const b=fn(); return {x:b.x,y:b.y,w:b.width,h:b.height};}catch(e){return null;}};
       out.push({media:safe(()=>p.getMediaBox()),crop:safe(()=>p.getCropBox()),
                 trim:safe(()=>p.getTrimBox()),bleed:safe(()=>p.getBleedBox())});
       prof.push(contentBytesOf(doc, p));
+      sig.push(pageSigOf(doc, p, sc));
     }
-    return {boxes:out, prof};
-  }catch(e){ console.warn("pdf-lib: ボックス取得に失敗",e); return {boxes:[], prof:[]}; }
+    return {boxes:out, prof, sig};
+  }catch(e){ console.warn("pdf-lib: ボックス取得に失敗",e); return {boxes:[], prof:[], sig:[]}; }
+}
+/* ---- v1.29 ページのデータ指紋（品質を落とさない高速化）----
+   断ち代を足しただけ・一部のページだけ直した下版では、大半のページがAとB で1バイトも違わない。
+   それでも全ページ走査では毎ページ大きな画像を展開して描画しており（実測：CMYK写真1枚で約2.5秒、
+   解像度を下げてもほぼ同じ。時間は画像の展開に掛かる）、240MB・32pで数分かかっていた。
+   ページ辞書（/Parent・/P以外）、継承するResources/MediaBox/CropBox/Rotate、そこから辿れる
+   全オブジェクトとストリームの中身（画像・フォント・内容）を、オブジェクト番号に依存しない形で
+   ハッシュする。A/Bで一致したページは描画結果も必ず同じなので、走査では描画せず「差分なし」とする。
+   読めないオブジェクト・深すぎる参照は一意な値にして、決して一致させない（迷ったら必ず描画して比べる）。 */
+function bytesHash(u8){
+  let h1=0x811c9dc5|0, h2=0x01000193^u8.length;
+  const n=u8.length, n4=n&~3;
+  const dv=new DataView(u8.buffer,u8.byteOffset,u8.byteLength);
+  for(let i=0;i<n4;i+=4){
+    const v=dv.getUint32(i,true);
+    h1=Math.imul(h1^v,0x01000193); h2=Math.imul(h2^v,0x5bd1e995); h2^=h2>>>15;
+  }
+  for(let i=n4;i<n;i++){ h1=Math.imul(h1^u8[i],0x01000193); h2=Math.imul(h2^u8[i],0x5bd1e995); }
+  return (h1>>>0).toString(36)+"."+(h2>>>0).toString(36)+"."+n;
+}
+let sigUniq=0;
+function pageSigOf(doc, page, streamCache){
+  try{
+    const L=PDFLib, ctx=doc.context, seen=new Map(), parts=[];
+    const ser=(o,d)=>{
+      if(d>60) return "!deep"+(++sigUniq);
+      if(o instanceof L.PDFRef){
+        if(seen.has(o)) return "@"+seen.get(o);
+        seen.set(o, seen.size);
+        const t=ctx.lookup(o);
+        return t===undefined ? "!miss"+(++sigUniq) : "{"+ser(t,d+1)+"}";
+      }
+      if(o===undefined||o===null) return "~";
+      if(o instanceof L.PDFName) return o.asString();
+      if(o instanceof L.PDFNumber) return "n"+o.asNumber();
+      if(o instanceof L.PDFArray) return "["+o.asArray().map(x=>ser(x,d+1)).join(" ")+"]";
+      if(o instanceof L.PDFDict && !(o instanceof L.PDFStream)) return serDict(o,d);
+      if(o instanceof L.PDFStream){
+        let h=streamCache.get(o);
+        if(!h){
+          let bytes=null;
+          if(L.PDFRawStream && o instanceof L.PDFRawStream) bytes=o.contents;
+          else if(o.getContents) bytes=o.getContents();
+          h = bytes ? bytesHash(bytes) : "!s"+(++sigUniq);
+          streamCache.set(o,h);
+        }
+        return "S"+serDict(o.dict,d)+h;
+      }
+      if((L.PDFString && o instanceof L.PDFString)||(L.PDFHexString && o instanceof L.PDFHexString)||(L.PDFBool && o instanceof L.PDFBool)||(L.PDFNull && o===L.PDFNull)) return "v"+o.toString();
+      return "!u"+(++sigUniq);       // 読めないオブジェクトは一致させない
+    };
+    const serDict=(dict,d)=>{
+      const es=dict.entries().filter(([k])=>{ const n=k.asString(); return n!=="/Parent" && n!=="/P"; })
+        .sort((a,b)=> a[0].asString()<b[0].asString()?-1:1);
+      return "<<"+es.map(([k,v])=>k.asString()+" "+ser(v,d+1)).join(" ")+">>";
+    };
+    const node=page.node;
+    parts.push(serDict(node,0));
+    for(const k of ["Resources","MediaBox","CropBox","Rotate"]){
+      let v; try{ v=node.getInheritableAttribute(L.PDFName.of(k)); }catch(e){ v=undefined; }
+      parts.push(k+":"+ser(v,0));
+    }
+    const all=parts.join("|");
+    return bytesHash(new TextEncoder().encode(all));
+  }catch(e){ return null; }    // 取れなければ必ず描画して比べる
 }
 // 1物理ページのコンテンツストリームを展開したバイト数。取れなければ-1。
 function contentBytesOf(doc, page){
@@ -2987,7 +3054,38 @@ function computeDiff(){
     const touchTrim=r=> r.x<tx1+pad && r.x+r.w>tx0-pad && r.y<ty1+pad && r.y+r.h>ty0-pad;
     const dropped=textFindings.filter(r=>!touchTrim(r));
     textFindings=textFindings.filter(touchTrim);
-    regions=regions.filter(inTrim);
+    // v1.28 「範囲：断ち落とし込み」（既定）なのに、断ち落とし部だけの変化（断ち代を足した・絵柄を伸ばした）が
+    //  ここで「仕上がりの外」として全部消えていた（12/10 中田さん：断ち代補正だけのPDFで0〜1件、内容も出ない）。
+    //  断ち落とし矩形（仕上がり＋最大5mm。BleedBox＝用紙でトンボ・スラグまで含むPDFもあるため上限を設ける）の中に
+    //  収まる差分は残し、「断ち落とし部」と分かるようにする。それより外（トンボ・スラグ）は従来どおり除外。
+    let inBleedOnly=null;
+    if(S.compareScope==="marks" && S.aBleedPx){
+      const cap=Math.round(5/25.4*S.dpi);
+      const bx0=Math.max(pp.ax+S.aBleedPx.x, tx0-cap), by0=Math.max(pp.ay+S.aBleedPx.y, ty0-cap);
+      const bx1=Math.min(pp.ax+S.aBleedPx.x+S.aBleedPx.w, tx1+cap), by1=Math.min(pp.ay+S.aBleedPx.y+S.aBleedPx.h, ty1+cap);
+      if(bx1-bx0>tx1-tx0+pad && by1-by0>ty1-ty0+pad){
+        inBleedOnly=r=>{ const cx=r.x+r.w/2, cy=r.y+r.h/2;
+          return !inTrim(r) && r.x>=bx0-pad && r.y>=by0-pad && r.x+r.w<=bx1+pad && r.y+r.h<=by1+pad && cx>=bx0 && cx<bx1 && cy>=by0 && cy<by1; };
+      }
+    }
+    const bleedRaw=inBleedOnly?regions.filter(inBleedOnly):[];
+    // 断ち落とし部の変化は辺に沿って細切れになるので、辺（上・下・左・右）ごとに1件にまとめる
+    const sides={};
+    bleedRaw.forEach(r=>{ const cx=r.x+r.w/2, cy=r.y+r.h/2;
+      const d={上:ty0-cy, 下:cy-ty1, 左:tx0-cx, 右:cx-tx1};
+      const sd=Object.keys(d).reduce((a,b)=>d[a]>=d[b]?a:b);
+      (sides[sd]=sides[sd]||[]).push(r); });
+    const bleedRegs=Object.keys(sides).map(sd=>{ const rs=sides[sd];
+      const x0=Math.min(...rs.map(r=>r.x)), y0=Math.min(...rs.map(r=>r.y));
+      const x1=Math.max(...rs.map(r=>r.x+r.w)), y1=Math.max(...rs.map(r=>r.y+r.h));
+      const cnt={}; rs.forEach(r=>{ const l=(r.cls&&KIND[r.cls.key]&&KIND[r.cls.key].short)||"変更"; cnt[l]=(cnt[l]||0)+1; });
+      const brk=Object.keys(cnt).map(k=>k+cnt[k]).join("・");
+      const r=Object.assign({},rs[0],{x:x0,y:y0,w:x1-x0,h:y1-y0,inBleed:true});
+      r.cls=mkCls("changed",`断ち落とし部が変わっています（${sd}）`,
+        `仕上がりの外側（断ち落とし部・${sd}）だけの変化${rs.length>1?`。${rs.length}件を1件にまとめました（内訳：${brk}）`:""}`,"BLD-1","断ち落とし部の変化なし",`${sd}の断ち落とし部に変化`);
+      return r; });
+    if(S.diag && S.diag.cut && bleedRaw.length) S.diag.cut.bleedKept=bleedRaw.length;
+    regions=regions.filter(inTrim).concat(bleedRegs);
     // 仕上がりの外として落とした文字差分を診断に残す（v1.25 までは記録が無く、ここで消えたことが追えなかった）
     if(S.diag && S.diag.cut && dropped.length){
       S.diag.cut.trim=dropped.length;
@@ -3906,6 +4004,56 @@ function textDiff(p){
     const sample=annotateCodepoints((g.items[0].a.raw||"").slice(0,14));
     findings.push({x:x0,y:y0,w:x1-x0,h:y1-y0,cls:mkCls("moved",`位置が変わっています${g.items.length>1?`（${g.items.length}行）`:""}`,`${dir} 移動（例:「${sample}…」）`,"MOV-1","移動なし(0.0mm)",dir)});
   });
+
+  // (3) 改行位置の変更（v1.30）。文字の並びは同じで行の切れ目だけが変わった組み直し
+  //  （例：「…as deep as possible」の後で改行し、続く2行が組み直し）は、(1a) の文字集合一致で
+  //  全抑制、または空白だけのブロックとして捨てられ、行の文字列も変わるので (2) でも対応づかず、
+  //  その行の画素差分も「文字で説明済み」として抑制されて 0件になっていた（報告 12/14 01-60 p1）。
+  //  相手側に同じ文字列の行が無い行のうち、画素が実際に食い違う行を段落ごとにまとめて出す。
+  //  既に他の所見と重なる行（文字変更など）は二重に出さない。ページ境界の流れ込みを相殺した
+  //  ページ（reflow>0）は従来どおり出さない。
+  DIAG.cut.relineRaw=0;
+  if(DIAG.cut.reflow===0){
+    const aKeys=new Set(aL.map(l=>l.key)), bKeys=new Set(bL.map(l=>l.key));
+    const cand=[], weak=[];
+    // 行末の数語だけが変わった行（段落の最初の行など）は行全体に対する画素差が6%に届かない。
+    // 単独では出さず（weak）、組み直し行のまとまりに接している場合だけ取り込む。
+    const addC=(l,side,ox,oy)=>{ const bx={x:l.x0+ox,y:l.y0+oy,w:l.w,h:l.hh,side,l};
+      const df=diffFracCommon(p,bx.x,bx.y,bx.x+bx.w,bx.y+bx.h);
+      if(df >= DF_MIN) cand.push(bx); else weak.push(bx); };
+    aL.forEach(l=>{ if(!bKeys.has(l.key)) addC(l,"a",p.ax,p.ay); });
+    bL.forEach(l=>{ if(!aKeys.has(l.key)) addC(l,"b",p.bx,p.by); });
+    // 段落ごとにまとめる：縦に行送り程度まで・横に重なる行どうしを連結
+    const cl=[];
+    for(const c of cand){
+      const lh=Math.min(c.w,c.h);
+      const hit=cl.filter(g=>{ const gx0=g.x,gy0=g.y,gx1=g.x+g.w,gy1=g.y+g.h;
+        const ovx=Math.min(gx1,c.x+c.w)-Math.max(gx0,c.x), ovy=Math.min(gy1,c.y+c.h)-Math.max(gy0,c.y);
+        const gapy=Math.max(0,c.y-gy1,gy0-(c.y+c.h)), gapx=Math.max(0,c.x-gx1,gx0-(c.x+c.w));
+        return (ovx>0 && gapy<=lh*1.2) || (ovy>0 && gapx<=lh*1.2); });
+      let g;
+      if(hit.length){ g=hit[0]; for(const h of hit.slice(1)){ g.its.push(...h.its); Object.assign(g,unionBox(g,h)); cl.splice(cl.indexOf(h),1); } }
+      else { g={x:c.x,y:c.y,w:c.w,h:c.h,its:[]}; cl.push(g); }
+      g.its.push(c); Object.assign(g,unionBox(g,c));
+    }
+    for(let pass=0;pass<2;pass++) for(const c of weak){
+      if(c.used) continue; const lh=Math.min(c.w,c.h);
+      const g=cl.find(g=>{ const ovx=Math.min(g.x+g.w,c.x+c.w)-Math.max(g.x,c.x);
+        const gapy=Math.max(0,c.y-(g.y+g.h),g.y-(c.y+c.h)); return ovx>0 && gapy<=lh*1.2; });
+      if(g){ c.used=true; g.its.push(c); Object.assign(g,unionBox(g,c)); }
+    }
+    DIAG.cut.relineRaw+=weak.filter(c=>!c.used).length;
+    const pre=findings.slice();
+    for(const g of cl){
+      if(pre.some(f=>rectOverlap(f,g)>0)) continue;
+      const as=g.its.filter(c=>c.side==="a").map(c=>c.l), bs=g.its.filter(c=>c.side==="b").map(c=>c.l);
+      if(!as.length || !bs.length) continue;      // 片側だけ＝行の増減。画素判定側に任せる
+      const ord=(u,v)=>(u.y0-v.y0)||(u.x0-v.x0); as.sort(ord); bs.sort(ord);
+      const tail=s=>{ s=String(s||"").replace(/\s+$/,""); return s.length>14?"…"+s.slice(-14):s; };
+      const detail=`行の切れ目が変わっています（入稿${as.length}行→下版${bs.length}行） 下版の行末「${annotateCodepoints(tail(bs[0].raw))}」／入稿「${annotateCodepoints(tail(as[0].raw))}」`;
+      findings.push({x:g.x,y:g.y,w:g.w,h:g.h,cls:mkCls("moved",`改行位置が変わっています（${bs.length}行）`,detail,"MOV-2",as.map(l=>l.raw).join("⏎"),bs.map(l=>l.raw).join("⏎"))});
+    }
+  }
   DIAG.counts.emitted=findings.length;
   return {findings, explained, bBoxes};
 }
@@ -4312,6 +4460,16 @@ async function ensureGlobalText(){
   }catch(e){ console.error("ensureGlobalText失敗",e); S.gAStr=""; S.gBStr=""; S.gAgram=new Set(); S.gBgram=new Set(); }
 }
 
+// v1.29 論理ページ pg の A/B が同じ物理ページ指紋（＝同じデータ）か。見開きの左右も一致していること。
+function samePageData(pg){
+  try{
+    const a=getA(pg), b=getB(pg); if(!a||!b) return false;
+    const ma=S.planA[a-1], mb=S.planB[b-1]; if(!ma||!mb) return false;
+    if((ma.crop||"")!==(mb.crop||"")) return false;
+    const sa=(S.sigA||[])[ma.src-1], sb=(S.sigB||[])[mb.src-1];
+    return !!sa && sa===sb;
+  }catch(e){ return false; }
+}
 async function scanAllPages(){
   if(S.scanning) return;                       // 二重起動を防止
   if(!S.docA||!S.docB){ toast("AとB両方のPDFを読み込んでください"); return; }
@@ -4325,8 +4483,16 @@ async function scanAllPages(){
     await rebuildPlans();
     await ensureGlobalText();
     const summary=new Array(mx+1).fill(null);
+    let sameN=0;
     for(let pg=1; pg<=mx; pg++){
       if(S.scanAbort){ aborted=true; break; }
+      // v1.29 AとBでデータが1バイトも違わないページは描画しない（結果は必ず「差分なし」）
+      if(samePageData(pg)){
+        summary[pg]={count:0, kinds:{}, aMissing:false, bMissing:false, same:true};
+        sameN++; done=pg; setBusyProgress(pg,mx);
+        if(pg%4===0) await new Promise(r=>setTimeout(r,0));
+        continue;
+      }
       await loadPageForExport(pg);
       await new Promise(r=>setTimeout(r,0));
       const kinds={};
@@ -4344,13 +4510,14 @@ async function scanAllPages(){
       done=pg; setBusyProgress(pg,mx);
     }
     S.pageSummary=summary;                      // 途中停止でも走査済み分は反映
+    if(S.diag) S.diag.scanSame=sameN;
     const withDiff=summary.filter(s=>s&&s.count>0).length;
     // v1.17：相手のページが見つからなかったページは「差分なし」ではなく「未チェック」。
     // 以前は件数0として数え、対応が1ページも取れなくても「差分ありは0ページ」と出ていた。
     const unmatched=summary.filter(s=>s&&(s.aMissing||s.bMissing)).length;
     const um=unmatched?`・相手ページ無しで未チェック${unmatched}ページ`:"";
     if(aborted) toast(`読み込みを停止しました（${done}/${mx}ページまで走査・差分あり${withDiff}${um}）`,unmatched?undefined:"ok");
-    else        toast(`全${mx}ページを走査：差分ありは${withDiff}ページ${um}`,unmatched?undefined:"ok");
+    else        toast(`全${mx}ページを走査：差分ありは${withDiff}ページ${um}${sameN?`（うち${sameN}ページはデータが同一のため描画を省略）`:""}`,unmatched?undefined:"ok");
   }catch(e){ console.error(e); toast("全ページ走査に失敗しました"); }
   finally{
     S.scanning=false; S.scanAbort=false; setBusyProgress(-1);
@@ -4403,7 +4570,7 @@ function renderAllPages(){
       if(s.kinds[key]) chips+=`<span style="color:${KIND[key].hex}">${KIND[key].short}${s.kinds[key]}</span>`;
     }
     if(s.aMissing||s.bMissing) chips=`<span style="color:var(--red)">${s.aMissing?"A":"B"}にこのページ無し</span>`;
-    if(!chips) chips="差分なし";
+    if(!chips) chips=s.same?"差分なし（データ同一）":"差分なし";
     html+=`<div class="pgrow${cur}${zero?' zero':''}" data-pg="${pg}">${dot}<span class="pgno">P.${pg}</span><span class="pgchips">${chips}</span></div>`;
   }
   box.innerHTML=html;
@@ -4702,7 +4869,7 @@ function showEmpty(){ $("#empty").style.display=(S.docA||S.docB)?"none":"flex"; 
      ・B 欄には複数ファイルをまとめて入れられ、後から追加もできる。1本ごとにタブを作り、順番に
        照合→全ページ走査して結果をタブに保存する。タブをクリックすると、その結果に切り替わる。
      ・A を入れ直したときは、全タブを新しい A で自動的にチェックし直す。 */
-const JOB_KEYS=["docB","nameB","boxesA","boxesB","rawBoxesB","tomboBoxesA","tomboBoxesB","tomboChecked","profB",
+const JOB_KEYS=["docB","nameB","boxesA","boxesB","rawBoxesB","tomboBoxesA","tomboBoxesB","tomboChecked","profB","sigB",
   "planA","planB","spreadA","spreadB","bindRTL","bindManual","matchMode","foliosA","foliosB","mapBtoA","manualA",
   "pairCorrSum","lowPair","pairBest","pageSummary","page","offX","offY","aLogical","bLogical","gAStr","gBStr","gAgram","gBgram",
   "inkActive","alignedByBox","aTrimPx","aBleedPx","regions","activeRegion","originMode"];
@@ -4819,7 +4986,7 @@ async function closeJob(id){
     return;
   }
   // 下版が1本も無くなった
-  S.docB=null; S.nameB=""; S.boxesB=[]; S.rawBoxesB=[]; S.profB=[]; S.planB=[]; S.mapBtoA=null;
+  S.docB=null; S.nameB=""; S.boxesB=[]; S.rawBoxesB=[]; S.profB=[]; S.sigB=[]; S.planB=[]; S.mapBtoA=null;
   S.tomboBoxesA=null; S.tomboBoxesB=null; S.tomboChecked=false;
   S.regions=[]; S.activeRegion=-1; S.page=1; invalidateScan(); clearSigCache("B");
   syncJobUI(); renderJobTabs();
@@ -4859,7 +5026,7 @@ function resetAll(){
   S.content=null; S.contentW=S.contentH=0; S.zoom=1; S.panX=S.panY=0;
   S.pageSummary=null; S.gAStr=null; S.gBStr=null; S.gAgram=null; S.gBgram=null; setPanelView("current");
   S.spreadA=false; S.spreadB=false; S.bindRTL=true; S.bindManual=false; S.planA=[]; S.planB=[];
-  S.boxesA=[]; S.boxesB=[]; S.rawBoxesA=[]; S.rawBoxesB=[]; S.tomboBoxesA=null; S.tomboBoxesB=null; S.tomboChecked=false; S.tomboToastShown=false; S.profA=[]; S.profB=[]; S.inferToastShown=false; S.originMode="center";
+  S.boxesA=[]; S.boxesB=[]; S.rawBoxesA=[]; S.rawBoxesB=[]; S.tomboBoxesA=null; S.tomboBoxesB=null; S.tomboChecked=false; S.tomboToastShown=false; S.profA=[]; S.profB=[]; S.sigA=[]; S.sigB=[]; S.inferToastShown=false; S.originMode="center";
   S.aTrimPx=null; S.aBleedPx=null; S.alignedByBox=false;
   S.matchMode="index"; S.foliosA=[]; S.foliosB=[]; S.mapBtoA=null; S.manualA={}; S.aLogical=1; S.bLogical=1;
   if($("#matchMode")) $("#matchMode").value="index";
@@ -5220,7 +5387,7 @@ refreshPage=async function(...a){await _refresh(...a);showEmpty();};
   const FEEDBACK_ENDPOINT = "https://script.google.com/macros/s/AKfycbzIU0MdwtePu-JOYjFeajfQ82ZlBR2VrjLDxbTXJjeNu12wHRYt7cZCH6DjGdgRjbw/exec";
   /* ▲▲▲ デプロイ手順は別紙「GAS設定手順」を参照 ▲▲▲ */
 
-  const APP_VERSION = "v1.27";
+  const APP_VERSION = "v1.30";
   const $$ = s => document.querySelector(s);
   const modal=$$("#fbModal");
   let verdict="";
