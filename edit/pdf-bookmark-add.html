@@ -2427,9 +2427,15 @@ const LABEL_TOKEN = "(?:[0-9０-９]{1,4}|[ivxlcdmIVXLCDM]{1,7}|[\u2160-\u216B\u
 function looksLikeRealTitle(title, maxLen){
   if(title.length < 2 || title.length > (maxLen || 80)) return false;
   if(/^[0-9０-９\s.\u2024\u2025\u2026\u30FB･·ー\-]+$/.test(title)) return false;
-  if(title.includes("／")) return false; // 本文中の説明文（改行しきれなかった続き）を誤って拾わないため
+  // 「／」を含む行は、本文中の説明文（改行しきれなかった続き）や「故郷姫路／近江黒田氏と…／…」のような
+  // 小見出しの列挙を誤って拾わないため原則として見出しにしない。
+  // ただし「5.4　デザイン／共感的論理―…」のように見出し番号で始まる行や、
+  // 「／」が1つだけで句読点を含まない（地の文ではない）行は、見出しそのものに「／」が使われているとみなす。
+  if(title.includes("／") && !(TITLE_NUMBERED_RE.test(title)
+      || ((title.match(/／/g) || []).length === 1 && !/[，。、．,]/.test(title)))) return false;
   return true;
 }
+const TITLE_NUMBERED_RE = /^(?:第[\s\u3000]*[0-9０-９〇一二三四五六七八九十百千\u2160-\u217F]+[\s\u3000]*[部章編節]|[0-9０-９]+(?:[.．][0-9０-９]+)+|[0-9０-９]{1,3}[\s\u3000]|column|コラム|補論|付録|[\u2474-\u2487\u2460-\u2473])/i;
 
 function splitTitleLabel(raw, maxLen){
   // 見出しは印刷面どおりのアキ（全角スペース）を残したいので、照合用と切り出し用で文字列を分ける。
