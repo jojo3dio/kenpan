@@ -1236,6 +1236,7 @@ let txtFile = null;
 let resultBlob = null;
 let resultName = "";
 let resultSignature = null;   // 出力済みBlobを作った時点の階層エディタの内容（変更検知用）
+let folioState = null;       // 印字ノンブルでページを解決しているとき、その読み取り結果（runBookmark実行中に有効）
 let labelResolver = null;     // ページラベル→物理ページindex（runBookmark実行後に有効）
 let previewPdfjsDoc = null;   // 実行時に読み込んだPDF（ページプレビュー用に保持）
 let mainViewerDoc = null;     // 本文プレビューに今描画されているPDF
@@ -3492,8 +3493,22 @@ async function locateDoorPages(list, pdfjsDoc, totalPages, resolveLabel, pageLab
     // 「目次」という見出しそのものは、目次ページを指す
     if(/^目次$/.test(normText(e.title)) && previewTocPages.length > 0) hit = previewTocPages[0] - 1;
     // 扉判定：ページの文字がほぼ見出しだけ／または見出しで始まる（扉に図版のキャプション等が添えられている場合）
-    const isDoor = (body, key, kIdx) => (body.includes(key) && body.length - key.length <= 10)
-      || (kIdx === 0 && key.length >= 4 && body.startsWith(key));
+    // 扉の「第 Ⅰ 部」は番号だけ大きく組まれることが多く、読み取ると「第部Ⅰ」の順になる。
+    // そこで先頭の「第・部・章・番号」のかたまりは並び順を問わず、番号が同じかどうかだけで照合する。
+    const HEAD_MARK_RE = /^[第部章編篇0-9０-９\u2160-\u217F〇一二三四五六七八九十百IVXivx]{1,8}/;
+    const splitHead = t => {
+      const m = t.match(HEAD_MARK_RE);
+      const head = m ? m[0] : "";
+      return {nums: [...head.replace(/[第部章編篇]/g, "").normalize("NFKC").toUpperCase()].sort().join(""),
+              marked: /[第部章編篇]/.test(head), rest: t.slice(head.length)};
+    };
+    const isDoor = (body, key, kIdx) => {
+      if(body.includes(key) && body.length - key.length <= 10) return true;
+      if(kIdx === 0 && key.length >= 4 && body.startsWith(key)) return true;
+      if(kIdx !== 0) return false;
+      const k = splitHead(key), b = splitHead(body);
+      return k.marked && b.marked && k.nums && k.nums === b.nums && k.rest.length >= 4 && b.rest.startsWith(k.rest);
+    };
     const scan = async (from, to) => {
       for(let kIdx = 0; kIdx < keys.length; kIdx++){
         const key = keys[kIdx];
@@ -3514,7 +3529,9 @@ async function locateDoorPages(list, pdfjsDoc, totalPages, resolveLabel, pageLab
       e._doorMissing = true;
       continue;
     }
-    const label = labelForPhys(hit, loLabel, loPhys, resolveLabel, pageLabels);
+    // 印字ノンブルで解決している本では、ノンブルの無い扉に前後から補った番号を当てると
+    // 白ページ抜けなどで紙面と食い違って見えるため、ページを直接指定する
+    const label = (folioState && !folioState.ok[hit]) ? null : labelForPhys(hit, loLabel, loPhys, resolveLabel, pageLabels);
     if(label){ e.label = label; }
     else { e.physIdx = hit; e.physFixed = true; }
     phys[i] = hit;
@@ -5246,6 +5263,7 @@ async function runBookmark(opts){
     // 印字ノンブルを読み、PDFのページ番号（ページラベル／通しページ）と合っているか確かめる
     log("── 印字ノンブル読み取り中 ──");
     let folio = null, useFolio = false, labelsMatchFolio = false;
+    folioState = null;
     try{
       const trims = pdfDoc.getPages().map(pg => { try{ return pg.getTrimBox(); }catch(_){ return null; } });
       folio = await buildFolioMap(pdfjsDoc, totalPages, trims);
@@ -5267,6 +5285,7 @@ async function runBookmark(opts){
         useFolio = true;
         log(`  ⚠ PDFの${segments.length > 0 ? "ページラベル" : "ページ番号（通しページ）"}が印字ノンブルと合わないため（一致 ${agree}/${cmp}）、印字ノンブルでページを解決します`, "warn");
         previewPageLabels = folio.labels.slice();
+        folioState = folio;
       }
     }else if(folio){
       log("  ノンブルを十分に読み取れなかったため、PDFのページ番号で解決します");
