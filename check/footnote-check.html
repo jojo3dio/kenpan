@@ -275,7 +275,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
   <header>
     <div class="brand">
       <span class="mk" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 4h18M3 8h18M3 12h10"/><path d="M15.6 9.6v3" stroke-width="1.7"/><path d="M3 16h6" stroke-width="1.3"/><path d="M3 19.5h15" stroke-width="1.6"/><circle cx="4.2" cy="19.5" r=".1" stroke-width="2.6"/></svg></span>
-      <b>脚注照合</b><span>注番号↔脚注の位置チェッカー <small style="opacity:.6;font-size:11px">rev.2026-12-08</small></span>
+      <b>脚注照合</b><span>注番号↔脚注の位置チェッカー <small style="opacity:.6;font-size:11px">rev.2026-12-22</small></span>
     </div>
     <div class="sp"></div>
     <div class="tools">
@@ -669,6 +669,7 @@ FN.analyzeHalf = function(P, opts, bodySize){
   };
 
   // ① 罫線による判定
+  const bodyX = P.bodyX!=null ? P.bodyX : FN.bodyLeft(P.items, bodySize);   // 本文の左端（版面の左）
   let best = null;
   if(opts.useRule !== false){
     for(const r of P.hlines){
@@ -677,7 +678,11 @@ FN.analyzeHalf = function(P, opts, bodySize){
       if(!above.length || !blk.length) continue;
       // 罫線の左端が、下の文字の左端とそろっていること（トンボ・装飾罫の除外）
       const minX = Math.min(...blk.map(L=>L.items[0].x));
-      if(Math.abs(minX - r.x0) > Math.max(6, blk[0].mainSize*1.2)) continue;
+      // 注が字下げされている（とくに1桁の番号だけのページは字下げが深い）ときは、罫線が文字より左に出る。
+      // 罫線が本文の左端とそろっていれば、4字分までの字下げを認める
+      const tol = Math.max(6, blk[0].mainSize*1.2), ind = minX - r.x0;
+      const onBodyX = bodyX!=null && Math.abs(r.x0 - bodyX) <= Math.max(3, bodySize*0.6);
+      if(ind < -tol || ind > (onBodyX ? Math.max(tol, blk[0].mainSize*4) : tol)) continue;
       const belowSize = median(blk.map(L=>L.mainSize));
       const aboveSize = median(above.map(L=>L.mainSize));
       if(belowSize > aboveSize*0.96 && belowSize > bodySize*0.96) continue;   // 注は本文より小さい
@@ -703,6 +708,13 @@ FN.analyzeHalf = function(P, opts, bodySize){
     if(blk.length && i >= 0 && blk.some(L => FN.noteHead(L, null) != null)){
       area = {y0: blk[0].y - blk[0].mainSize - 1, y1: blk[blk.length-1].y + 2, x0: Math.min(...blk.map(L=>L.x)) - 2, lines: blk};
       res.method = 'size';
+    } else if(blk.length && i >= 0 && bodyX!=null){
+      // 番号で始まる行がない：前のページから続く注かもしれない。前のページと見比べて決める（FN.run）
+      const x = mode(blk.map(L=>Math.round(L.x)));
+      if(opts.tailAsNote) {
+        area = {y0: blk[0].y - blk[0].mainSize - 1, y1: blk[blk.length-1].y + 2, x0: Math.min(...blk.map(L=>L.x)) - 2, lines: blk};
+        res.method = 'size';
+      } else res.tail = {size: blk[0].mainSize, ind: x - bodyX, chars: blk.reduce((a,L)=>a+L.str.replace(/\s/g,'').length, 0)};
     }
   }
   res.area = area;
@@ -719,11 +731,13 @@ FN.analyzeHalf = function(P, opts, bodySize){
     const contX = cont.length ? mode(cont.map(L=>Math.round(L.x))) : null;
     const heads = area.lines.map(L => ({L, n: FN.noteHead(L, contX)})).filter(h => h.n!=null);
     // ぶら下げ組（番号行が続き行より左に出る）のページでは、左に出ていない行は続き行の頭の数字（「38 cogn.…」など）
-    const hang = contX!=null && heads.some(h => h.L.x < contX - 1.5);
+    const hang = contX!=null && heads.some(h => FN.inkX(h.L) < contX - 1.5);
     for(const {L, n} of heads){
-      if(hang && !(L.x < contX - 1.5)) continue;
-      res.notes.push({n, x:L.x, y:L.y, size:L.mainSize, str:L.str.trim().slice(0,60), pg:P});
+      if(hang && !(FN.inkX(L) < contX - 1.5)) continue;
+      res.notes.push({n, x:L.x, y:L.y, size:L.mainSize, str:L.str.trim().slice(0,60), pg:P, open:/^\s*[（(［\[〔【〈<＜]/.test(L.str)});
     }
+    if(contX!=null && bodyX!=null) res.contInd = contX - bodyX;
+    res.noteSize = median(area.lines.map(L=>L.mainSize));
   }
 
   // 本文中の上付き番号
@@ -738,6 +752,11 @@ FN.analyzeHalf = function(P, opts, bodySize){
   P.items.forEach(t => { const k = dotKey(t); if(k && t.size <= bodySize*0.8) dotCnt[k] = (dotCnt[k]||0)+1; });
   const isDot = t => tiny(t) || (/^[0-9０-９・･.．]$/.test(t.str.trim()) && dotCnt[dotKey(t)] >= 3);
   const sups = P.items.filter(t => (isSupCand(t) || isSepPiece(t)) && !isDot(t)).sort((a,b)=>a.y-b.y||a.x-b.x);
+  // 数字と「）」で高さがわずかに違うことがある（「9」「）」「10」「）」→「910」と読まない）ので、同じ高さの並びごとに左から並べる
+  { let row = 0, ry = null;
+    const rowOf = new Map();
+    for(const t of sups){ if(ry==null || t.y - ry >= t.size*0.3){ row++; ry = t.y; } rowOf.set(t, row); }
+    sups.sort((a,b)=>rowOf.get(a)-rowOf.get(b) || a.x-b.x); }
   const merged = [];
   for(const t of sups){
     const L = merged[merged.length-1];
@@ -805,11 +824,15 @@ FN.analyzeHalf = function(P, opts, bodySize){
   res.refs.sort((a,b)=> (a.lineY-b.lineY > 2 ? 1 : b.lineY-a.lineY > 2 ? -1 : a.x-b.x));
   return res;
 };
+/* 行頭の文字が実際に見える左端。全角の始めかっこは字面の左半分が空きなので、半字分右に見る
+   （続き行の頭の「（34）に依った」が、番号行のように左へ出ていると誤解しないため） */
+FN.inkX = L => /^\s*[（［〔【〈＜「『《]/.test(L.str) ? L.x + L.mainSize*0.5 : L.x;
 FN.noteHead = function(L, contX){
   const s = FN.Z2H(L.str);
   const m = s.match(FN.NOTE_HEAD_RE);
   if(!m) return null;
   const rest = s.slice(m[0].length);
+  if(m[1] && !/[)）］\]〕】〉>＞]/.test(m[4])) return null;       // 「（363頁）などを…」のように、番号の直後で閉じないかっこは文章の一部
   if(!rest.trim()) return null;                           // 数字だけの行（ノンブル等）
   if(!/[^\s0-9.,、，・\-]/.test(rest)) return null;          // 数字の並び（表など）
   // 「６ 頁」「2019年」など続き行の数字。「1）」のように閉じ括弧があれば番号と分かるので見ない（「1） 日本の…」）
@@ -818,7 +841,7 @@ FN.noteHead = function(L, contX){
   const sep = !!(m[1] || m[4] || /\s/.test(m[3]+m[5]) || /^\s/.test(rest));   // 番号のあとの区切り（空白・括弧）
   if(contX!=null){
     // ぶら下げ組なら番号行は続き行より左に出る。そろっている組版は区切りを条件にする
-    const out = L.x < contX - 1.5;
+    const out = FN.inkX(L) < contX - 1.5;
     if(!out && !sep) return null;
   } else if(!sep) return null;
   return parseInt(m[2],10);
@@ -1022,10 +1045,69 @@ FN.detectNombres = function(pages, bodySize){
   }
 };
 
+/* 本文の左端（版面の左）。注が字下げされていて罫線だけ版面の左から始まる組版の判定に使う。
+   引用文など字下げの行が多いページもあるので、最頻値でなく「2行以上そろっている一番左」。始めかっこの行は字面がずれるので除く */
+FN.bodyLeft = function(items, bodySize){
+  const xs = FN.groupLines(items.filter(t => t.size >= bodySize*0.9)).filter(L => L.str.trim().length >= 8 && FN.inkX(L) === L.x).map(L => L.x).sort((a,b)=>a-b);
+  if(!xs.length) return null;
+  const i = xs.findIndex((x,i) => i+1 < xs.length && xs[i+1]-x < 1);
+  return i >= 0 ? xs[i] : xs[0];
+};
+/* 全体が引用文などで版面の左から始まる行がないページは、同じ側のほかのページの左端で補う */
+FN.setBodyLeft = function(pages, bodySize){
+  const cnt = {};   // 側ごとの左端 → ページ数
+  const live = pages.filter(p => !p.blank);
+  for(const p of live){ p.bodyX = FN.bodyLeft(p.items, bodySize);
+    if(p.bodyX!=null){ const c = cnt[p.side] = cnt[p.side]||{}, k = Math.round(p.bodyX); c[k] = (c[k]||0)+1; } }
+  for(const p of live){
+    const c = cnt[p.side]; if(!c) continue;
+    const total = Object.values(c).reduce((a,b)=>a+b,0);
+    const ms = Object.keys(c).map(Number).filter(k => c[k] >= Math.max(3, total*0.2)).sort((a,b)=>b-a);   // よくある左端（単ページPDFは奇数・偶数で2つ）
+    if(p.bodyX!=null && ms.some(m => Math.abs(m-p.bodyX) <= 1.5)) continue;
+    const m = ms.find(m => p.bodyX==null || (m < p.bodyX && p.bodyX - m <= bodySize*4));
+    if(m!=null) p.bodyX = m;
+  }
+};
+
+/* 注の文章の中の「（34）」などが行頭に来たものを、脚注の番号から外す。
+   本文に対応する注番号がなく、前後の番号とつながらず、除けば前後が連番になる（3 の前が 2 など）ものだけ。
+   近くに相手のない注番号があるときは、番号の打ち間違いかもしれないので残す */
+FN.dropInlineNumbers = function(pages){
+  const seq = pages.filter(p => !p.blank);
+  const all = []; seq.forEach((p,k) => p.res.notes.forEach(o => all.push({o, k, p})));
+  const nOpen = all.filter(a=>a.o.open).length, mostlyClosedOnly = nOpen < all.length*0.2;
+  const refsAt = k => seq[k] ? seq[k].res.refs : [];
+  const notesAt = k => seq[k] ? seq[k].res.notes : [];
+  for(let i=0;i<all.length;i++){
+    const {o, k, p} = all[i];
+    if([...refsAt(k-1), ...refsAt(k)].some(r => r.n===o.n)) continue;
+    const prev = i>0 ? all[i-1].o.n : null, next = i+1<all.length ? all[i+1].o.n : null;
+    if(prev==null || o.n===prev || o.n===prev+1 || o.n===next) continue;
+    const joins = next===prev+1;                                   // 除けば前後が連番
+    const oddStyle = o.open && mostlyClosedOnly && (next==null || next===1);   // 章の終わり：かっこの書き方だけ違う
+    if(!joins && !oddStyle) continue;
+    const orphan = [[k-1,k],[k,k+1]].some(([a,b]) => refsAt(a).some(r => ![...notesAt(a), ...notesAt(b)].some(n => n.n===r.n)));
+    if(orphan) continue;
+    p.res.notes = p.res.notes.filter(n => n!==o);
+    all.splice(i,1); i--;
+  }
+};
+
 FN.run = function(geoms, opts){
   const pages = FN.splitPages(geoms, opts);
   const bodySize = FN.bodySizeOf(pages.filter(p=>!p.blank));
+  FN.setBodyLeft(pages, bodySize);
   for(const p of pages) p.res = FN.analyzeHalf(p, opts, bodySize);
+  // 前のページから続く注だけのページ（番号で始まる行がない）で罫線もないもの：
+  // 前のページの注と級数・字下げがそろっていれば注の領域とみなす（引用文などと区別する）
+  { const seq = pages.filter(p=>!p.blank);
+    seq.forEach((p,i) => {
+      const t = p.res.tail, q = i>0 ? seq[i-1].res : null;
+      if(!t || !q || !q.area || q.contInd==null || t.chars < 8) return;
+      if(Math.abs(t.size - q.noteSize) > 0.3 || Math.abs(t.ind - q.contInd) > 2.5) return;
+      p.res = FN.analyzeHalf(p, Object.assign({}, opts, {tailAsNote:true}), bodySize);
+    }); }
+  FN.dropInlineNumbers(pages);
   if(opts.useNombre !== false) FN.detectNombres(pages, bodySize);
   // 罫線の入れ忘れ：文書のどこかで罫線を使っているのに、このページは罫線がなく級数で判定した
   const anyRule = pages.some(p => p.res.method==='rule');
